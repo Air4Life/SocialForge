@@ -1,0 +1,40 @@
+name: Build and verify SocialForge
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and start disposable environment
+        run: bash ops/start.sh
+      - name: Check API, worker and persisted content
+        run: |
+          set -euo pipefail
+          set -a
+          source .env
+          set +a
+          echo "::add-mask::$OWNER_PASSWORD"
+          echo "::add-mask::$DB_PASSWORD"
+          python3 ops/smoke.py
+          docker compose exec -T db psql -U socialforge -d socialforge -v ON_ERROR_STOP=1 -c 'UPDATE "Communities" SET "IntervalHours"=1, "NextCheck"=now() WHERE "VkId"=12345'
+          for i in {1..30}; do
+            count=$(docker compose exec -T db psql -U socialforge -d socialforge -Atc 'SELECT count(*) FROM "Checks" WHERE "Scheduled" AND "FinishedAt" IS NOT NULL')
+            [ "$count" = 1 ] && break
+            sleep 1
+          done
+          test "$count" = 1
+          bash ops/backup.sh
+          docker compose down
+          docker compose up -d --wait --wait-timeout 180
+          test "$(docker compose exec -T db psql -U socialforge -d socialforge -Atc 'SELECT count(*) FROM "Posts"')" = 1
+      - name: Show diagnostics
+        if: failure()
+        run: docker compose logs --tail=80 db api worker web
+      - name: Stop disposable environment
+        if: always()
+        run: docker compose down

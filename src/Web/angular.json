@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "cli": {"analytics": false},
+  "projects": {
+    "socialforge": {
+      "projectType": "application",
+      "root": "",
+      "sourceRoot": "src",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "outputPath": "dist",
+            "index": "src/index.html",
+            "browser": "src/main.ts",
+            "styles": ["src/main.css"],
+            "tsConfig": "tsconfig.json",
+            "outputHashing": "all"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,88 @@
+name: socialforge
+x-backend: &backend
+  image: socialforge-backend:local
+  restart: unless-stopped
+  environment: &db-env
+    DB_PASSWORD: ${DB_PASSWORD:?Run bash ops/init.sh}
+  security_opt: [no-new-privileges:true]
+  networks: [private]
+  user: "${SF_UID:-1654}:${SF_GID:-1654}"
+  volumes:
+    - type: bind
+      source: ${MEDIA_DIR:-./storage/media}
+      target: /data/media
+      bind:
+        create_host_path: false
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: socialforge
+      POSTGRES_USER: socialforge
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Run bash ops/init.sh}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U socialforge -d socialforge"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  api:
+    <<: *backend
+    build: ./src/Server
+    environment:
+      <<: *db-env
+      OWNER_PASSWORD: ${OWNER_PASSWORD:?Run bash ops/init.sh}
+      SF_HTTPS: ${SF_HTTPS:-false}
+      ASPNETCORE_HTTP_PORTS: 8080
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "dotnet", "SocialForge.dll", "probe"]
+      interval: 15s
+      start_period: 25s
+      timeout: 8s
+      retries: 6
+
+  worker:
+    <<: *backend
+    pull_policy: never
+    command: ["worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/heartbeat && test $$(( $$(date +%s) - $$(stat -c %Y /tmp/heartbeat) )) -lt 90"]
+      interval: 15s
+      start_period: 30s
+      timeout: 5s
+      retries: 4
+
+  web:
+    build: ./src/Web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${SF_BIND:-127.0.0.1}:${SF_PORT:-8787}:8080"
+    networks: [edge, private]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+
+networks:
+  private:
+    internal: true
+  edge: {}
+volumes:
+  pgdata:
+    name: socialforge_pgdata
+    external: true
