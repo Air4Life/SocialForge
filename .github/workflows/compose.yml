@@ -28,9 +28,15 @@ jobs:
             sleep 1
           done
           test "$count" = 1
-          bash ops/backup.sh
+          docker compose exec -T api sh -ec 'echo persisted >/data/media/probe'
+          docker compose exec -T worker grep -qx persisted /data/media/probe
+          backup=$(bash ops/backup.sh)
+          docker compose exec -T db createdb -U socialforge restore_test
+          docker compose exec -T db pg_restore -U socialforge -d restore_test --exit-on-error --no-owner < "$backup"
+          test "$(docker compose exec -T db psql -U socialforge -d restore_test -Atc 'SELECT count(*) FROM "Posts"')" = 1
           docker compose down
           docker compose up -d --wait --wait-timeout 180
+          docker compose exec -T api grep -qx persisted /data/media/probe
           test "$(docker compose exec -T db psql -U socialforge -d socialforge -Atc 'SELECT count(*) FROM "Posts"')" = 1
       - name: Show diagnostics
         if: failure()

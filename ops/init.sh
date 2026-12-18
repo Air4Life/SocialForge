@@ -6,6 +6,10 @@ if [[ -e .env || -L .env ]]; then
     echo ".env already exists. Existing credentials preserved."
     exit 0
 fi
+if [[ $(id -u) == 0 ]]; then
+    echo "Run setup as the user who will own the media directory, not root." >&2
+    exit 1
+fi
 command -v openssl >/dev/null
 db=$(openssl rand -hex 32)
 owner=$(openssl rand -hex 24)
