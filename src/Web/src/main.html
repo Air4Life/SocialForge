@@ -1,90 +1,248 @@
-<header>
-  <div class="brand"><svg viewBox="0 0 38 38" width="32" aria-hidden="true">
-    <path fill="#00b28a" d="M12 2h25l-8 10H4Z M9 26h25L26 36H1Z"/>
-    <path fill="#008568" d="M4 12h16l14 14H18Z"/></svg>SocialForge</div>
-  @if(auth()){<button class="soft" (click)="logout()" [disabled]="busy()">Выйти</button>}
-</header>
-<main>
-@if(error()){<p role="alert">{{error()}}</p>}
-@if(loading()){<p>Загрузка…</p>}
-@else if(!auth()){
-  <form class="card login" (ngSubmit)="login()">
-    <h1>Вход в SocialForge</h1>
-    <label>Пароль владельца<input type="password" name="password" autocomplete="current-password" [(ngModel)]="password" required></label>
-    <button [disabled]="busy() || !password">Войти</button>
-    <small>Используйте OWNER_PASSWORD из локального файла .env на сервере. Пароль от ВК здесь не нужен.</small>
-  </form>
-} @else {
-  <div class="top">
-    <h1>Сообщества</h1>
-    <button [disabled]="busy()" (click)="adding.set(true)">+ Добавить карточку</button>
-  </div>
-  <nav>
-  @for(c of groups();track c.id){
-    <button class="tab" [class.active]="plan()?.community?.id===c.id" [disabled]="busy()" (click)="open(c.id)">{{c.name}}</button>
-  }
-  </nav>
-  @if(adding()){
-    <form class="card" (ngSubmit)="add()">
-      <h2>Новая карточка</h2>
-      <label>Название<input name="name" required minlength="2" maxlength="100" [(ngModel)]="name"></label>
-      <div class="fields">
-        <label>Числовой ID группы ВК, если есть<input name="vkId" type="number" min="1" [(ngModel)]="vkId"></label>
-        <label>Цель по подписчикам<input name="goal" type="number" min="1" max="100000000" required [(ngModel)]="goal"></label>
+<div class="shell" [class.dark]="dark()" [class.open]="menu()" (keydown.escape)="menu.set(false)">
+@if(!auth()){
+  <main class="welcome">
+    <section class="signin panel">
+      <div class="landscape">
+        <div class="brand"><img src="mark.svg" alt="" width="34">SocialForge</div>
+        <img src="goal.svg" class="mountains" alt="">
       </div>
-      <small>Карточка сохраняется на вашем сервере. Группа в ВК не создаётся.</small>
-      <div class="row"><button [disabled]="busy() || name.trim().length<2">Сохранить</button>
-      @if(plan()){<button type="button" class="soft" (click)="adding.set(false)">Отмена</button>}</div>
-    </form>
-  } @else if(plan();as p){
-    <div class="top"><h2>{{p.community.name}}</h2><small>Цель · {{p.community.goal}} подписчиков</small></div>
-    <p class="notice">Локальный план. Одобрение не отправляет материалы в ВК. Время указано по часовому поясу вашего устройства.</p>
-    <div class="layout">
-      <section>
-        <form class="card" (ngSubmit)="draft()">
-          <h2>Новая публикация</h2>
-          <label>Текст<textarea name="body" rows="4" required maxlength="5000" [(ngModel)]="body"></textarea></label>
-          <label>Запланировать на<input type="datetime-local" name="when" required [(ngModel)]="when"></label>
-          <button [disabled]="busy() || !body.trim() || !when">Сохранить черновик</button>
+      @if(loading()){<p role="status">Загрузка…</p>}
+      @else{
+        <form (ngSubmit)="login()" class="inset">
+          <h1>Вход в SocialForge</h1>
+          <label>Пароль владельца
+            <span class="password">
+              <input [type]="showPassword?'text':'password'" name="password" autocomplete="current-password"
+                     [(ngModel)]="password" placeholder="Введите пароль" required>
+              <button type="button" class="icon" (click)="showPassword=!showPassword"
+                      [attr.aria-label]="showPassword?'Скрыть пароль':'Показать пароль'">
+                <sf-icon [name]="showPassword?'eyeoff':'eye'"/>
+              </button>
+            </span>
+          </label>
+          @if(error()){<p role="alert">{{error()}}</p>}
+          <button class="primary" [disabled]="busy() || !password">{{busy()?'Вход…':'Войти'}}</button>
+          <small>Пароль хранится на сервере в файле <code>.env</code> под именем <code>OWNER_PASSWORD</code>.</small>
         </form>
-        <div class="card">
-          <div class="top"><h2>Контент-план · {{p.posts.length}}</h2>
-            <button class="soft" (click)="open(p.community.id)" [disabled]="busy()">Обновить</button></div>
-          @for(post of p.posts;track post.id){
-            <article>
-              <div class="top"><strong>{{states[post.state]}}</strong><small>{{post.plannedAt | date:'dd.MM.yyyy HH:mm'}}</small></div>
-              <p>{{post.body}}</p>
-              <div class="row">
-              @if(post.state!=='approved'){
-               <button [disabled]="busy()" (click)="change('posts/'+post.id+'/state',{state:post.state==='draft'?'review':'approved'})">{{post.state==='draft'?'На согласование':'Одобрить'}}</button>
-              }
-              @if(post.state!=='draft'){
-               <button class="soft" [disabled]="busy()" (click)="change('posts/'+post.id+'/state',{state:'draft'})">В черновики</button>
-              }
-              </div>
-            </article>
-          } @empty {<small>В этой группе пока нет публикаций.</small>}
-        </div>
-      </section>
-      <aside class="card">
-        <h2>Проверка плана</h2>
-        <small>Обработчик подсчитает одобренные посты на 72 часа вперёд и все записи на согласовании.</small>
-        <label>Расписание
-        <select #interval [value]="p.community.intervalHours" [disabled]="busy()" (change)="change('schedule',{hours:+interval.value})">
-          @for(h of hours;track h){<option [value]="h" [selected]="h===p.community.intervalHours">{{h===0?'Только вручную':h===1?'Каждый час':'Интервал, ч · '+h}}</option>}
-        </select></label>
-        @if(p.community.nextCheck){<small>Следующая проверка · {{p.community.nextCheck | date:'dd.MM HH:mm'}}</small>}
-        <button [disabled]="busy()" (click)="change('checks')">Проверить сейчас</button>
-        <h2>Последние проверки</h2>
-        @for(run of p.checks;track run.id){
-          <article>
-            <small>{{run.createdAt | date:'dd.MM HH:mm'}} · {{run.scheduled?'Расписание':'Вручную'}}</small>
-            @if(run.finishedAt){<div>Одобрено на 72 ч · <strong>{{run.approved}}</strong></div><div>На согласовании · {{run.waiting}}</div>}
-            @else{<div>В очереди…</div>}
-          </article>
-        } @empty {<small>Проверок пока нет.</small>}
-      </aside>
+      }
+    </section>
+  </main>
+} @else {
+  @if(menu()){<button class="veil" aria-label="Закрыть панель" (click)="menu.set(false)"></button>}
+  <aside class="rail">
+    <div class="brand"><img src="mark.svg" alt="" width="35">SocialForge
+      <button class="icon compact" aria-label="Закрыть меню" (click)="menu.set(false)"><sf-icon name="cross"/></button>
     </div>
-  }
+    <nav>
+      @for(link of nav;track link.id){
+        @if(link.id==='home' || link.id==='checks'){
+          <small class="section">{{link.id==='home'?'Рабочая область':'Управление'}}</small>
+        }
+        <button [class.current]="page()===link.id || (page()==='create' && link.id==='groups') || (page()==='editor' && link.id==='plan')"
+                (click)="go(link.id)">
+          <sf-icon [name]="link.icon"/>{{pageTitles[link.id]}}
+          @if(link.id==='plan' && totals().review){<b class="counter">{{totals().review}}</b>}
+        </button>
+      }
+    </nav>
+    <footer>
+      <button (click)="go('settings')" [class.current]="page()==='settings'"><sf-icon name="gear"/>Настройки</button>
+      <div class="line user"><span class="avatar">В</span><div>Владелец<small>Локальный профиль</small></div>
+        <button class="icon" aria-label="Выйти" (click)="logout()" [disabled]="busy()"><sf-icon name="exit"/></button>
+      </div>
+    </footer>
+  </aside>
+  <div class="work">
+    <header>
+      <button class="icon compact" (click)="menu.set(true)" aria-label="Открыть меню"><sf-icon name="menu"/></button>
+      <button class="selector" (click)="go('groups')">
+        <span class="avatar">{{plan()?.community?.name?.slice(0,1) || 'S'}}</span>
+        <span class="truncate">{{plan()?.community?.name || 'Сообщества'}}</span><sf-icon name="down"/>
+      </button>
+      <span class="mode">Локальный план</span>
+      <div class="tools">
+        <button class="icon" aria-label="Сменить тему" (click)="theme()"><sf-icon [name]="dark()?'sun':'moon'"/></button>
+        <button class="icon" aria-label="На согласовании" (click)="showPlan('review')">
+          <sf-icon name="bell"/>@if(totals().review){<i></i>}
+        </button>
+      </div>
+    </header>
+    <main class="content">
+      <div class="line title">
+        <h1>{{pageTitles[page()]}}</h1>
+        @if(page()==='groups'){
+          <button class="primary" (click)="go('create')"><sf-icon name="plus"/>Добавить сообщество</button>
+        } @else if(plan() && (page()==='home'||page()==='plan')){
+          <button class="primary" (click)="go('editor')"><sf-icon name="plus"/>Создать пост</button>
+        }
+      </div>
+      @if(error()){<p role="alert">{{error()}}</p>}
+      @if(page()==='create'){
+        <div class="split">
+          <form class="panel inset" (ngSubmit)="add()">
+            <h2>{{groups().length?'Новая карточка':'Первое сообщество'}}</h2>
+            <label>Название<input name="name" required minlength="2" maxlength="100" placeholder="Название сообщества" [(ngModel)]="name"></label>
+            <div class="fields">
+              <label>Числовой ID ВК<input name="vkId" type="number" placeholder="Необязательно" min="1" [(ngModel)]="vkId"></label>
+              <label>Цель по подписчикам<input name="goal" type="number" min="1" max="100000000" required [(ngModel)]="goal"></label>
+            </div>
+            <small>Карточка сохранится на вашем сервере. Подключение к ВК пока недоступно.</small>
+            <div class="actions">
+              <button class="primary" [disabled]="busy() || name.trim().length<2 || !goal">Сохранить</button>
+              @if(groups().length){<button class="secondary" type="button" (click)="go('groups')">Отмена</button>}
+            </div>
+          </form>
+          <section class="panel goal">
+            <h2>Цель сообщества</h2><strong>{{number(goal || 0)}}</strong>подписчиков
+            <img class="mountains" src="goal.svg" alt="">
+          </section>
+        </div>
+      } @else if(page()==='settings'){
+        <section class="panel">
+          <div class="line item"><h2>Оформление</h2><button class="secondary" (click)="theme()">{{dark()?'Светлая тема':'Тёмная тема'}}</button></div>
+          <div class="item"><h2>Рабочее пространство</h2><p class="muted">Контент-план и проверки хранятся на сервере. Внешние публикации отключены.</p></div>
+          <div class="line item"><strong>Владелец</strong><button class="secondary" [disabled]="busy()" (click)="logout()"><sf-icon name="exit"/>Выйти</button></div>
+        </section>
+      } @else if(page()==='groups' && groups().length){
+        <div class="communities">
+          @for(c of groups();track c.id){
+            <section class="panel inset">
+              <div class="line start"><span class="avatar">{{c.name.slice(0,1)}}</span><h2>{{c.name}}</h2></div>
+              <small>{{c.vkId ? 'ID ВК · '+c.vkId : 'Локальная карточка'}}</small>
+              <div>Цель · <b>{{number(c.goal)}}</b> подписчиков</div>
+              <span class="muted">Проверки · {{period(c.intervalHours)}}</span>
+              <button [class]="c.id===plan()?.community?.id?'primary':'secondary'" [disabled]="busy()" (click)="open(c.id)">Открыть сообщество</button>
+            </section>
+          }
+        </div>
+      } @else {
+        @if(plan(); as p){
+          @if(page()==='home'){
+            <div class="kpis">
+              @for(key of filters;track key){
+                <button class="panel kpi" [attr.data-state]="key" (click)="showPlan(key)">
+                  <span class="line start"><span class="symbol"><sf-icon [name]="key==='all'?'post':key==='draft'?'write':key==='review'?'clock':'check'"/></span>{{states[key]}}</span>
+                  <strong>{{totals()[key]}}</strong>
+                </button>
+              }
+            </div>
+            <div class="split">
+              <section class="panel inset chart">
+                <div class="line"><h2>План на неделю</h2><small>Постов · {{chart().total}}</small></div>
+                <div class="legend"><span>Одобрено</span><span>На согласовании</span><span>Черновики</span></div>
+                <div class="bars">
+                  @for(d of chart().days;track d.t){
+                    <button [attr.aria-label]="d.label + ', постов ' + d.count" (click)="showPlan('all',d.t)">
+                      <b>{{d.count}}</b>
+                      <span class="bar" [style.height.%]="d.count*73/chart().max">
+                        <i [style.flex-grow]="d.draft"></i><i [style.flex-grow]="d.review"></i><i [style.flex-grow]="d.approved"></i>
+                      </span>
+                      <small>{{d.label}}</small>
+                    </button>
+                  }
+                </div>
+              </section>
+              <section class="panel goal"><h2>Цель сообщества</h2>
+                <strong>{{number(p.community.goal)}}</strong>подписчиков
+                <img src="goal.svg" class="mountains" alt="">
+              </section>
+            </div>
+          }
+          @if(page()==='editor'){
+            <form class="panel inset" (ngSubmit)="draft()">
+              <h2>{{p.community.name}}</h2>
+              <label>Текст публикации<textarea name="body" placeholder="Напишите текст поста" rows="7" required maxlength="5000" [(ngModel)]="body"></textarea></label>
+              <label>Дата и время на устройстве<input type="datetime-local" name="when" required [(ngModel)]="when"></label>
+              <small>Одобрение меняет статус в вашем плане. Публикаций в ВК не будет.</small>
+              <div class="actions"><button class="primary" [disabled]="busy() || !body.trim() || !when">Сохранить черновик</button>
+                <button type="button" class="secondary" (click)="go('plan')">К плану</button>
+              </div>
+            </form>
+          }
+          @if(page()==='home'||page()==='plan'){
+            <div [class.split]="page()==='home'">
+              <section class="panel">
+                <div class="line item">
+                  <h2>{{page()==='home'?'Ближайшие публикации':'Публикации'}}</h2>
+                  @if(page()==='home'){<button class="text" (click)="showPlan('all')">Весь план</button>}
+                  @else{<button class="icon" aria-label="Обновить план" (click)="changeRefresh()" [disabled]="busy()"><sf-icon name="refresh"/></button>}
+                </div>
+                @if(page()==='plan'){
+                  <div class="actions item">
+                    @for(f of filters;track f){<button class="chip" [class.active]="filter()===f" (click)="filter.set(f)">{{states[f]}} · {{totals()[f]}}</button>}
+                    @if(selectedDay()!==null){<button class="chip active" (click)="selectedDay.set(null)">{{selectedDay() | date:'dd.MM'}} <sf-icon name="cross"/></button>}
+                  </div>
+                }
+                @for(post of rows();track post.id){
+                  <article class="item">
+                    <div class="line post">
+                      <div class="postbody">
+                        @if(page()==='home'){<button class="truncate" (click)="showPlan(post.state)">{{post.body}}</button>}
+                        @else{<p>{{post.body}}</p>}
+                        <small>{{post.plannedAt | date:'dd.MM.yyyy · HH:mm'}}</small>
+                      </div>
+                      <span class="badge" [attr.data-state]="post.state">{{post.state==='draft'?'Черновик':states[post.state]}}</span>
+                    </div>
+                    @if(page()==='plan'){
+                      <div class="actions">
+                        @if(post.state!=='approved'){
+                          <button class="primary" [disabled]="busy()" (click)="change('posts/'+post.id+'/state',{state:post.state==='draft'?'review':'approved'})">{{post.state==='draft'?'На согласование':'Одобрить'}}</button>
+                        }
+                        @if(post.state!=='draft'){
+                          <button class="secondary" [disabled]="busy()" (click)="change('posts/'+post.id+'/state',{state:'draft'})">В черновики</button>
+                        }
+                      </div>
+                    }
+                  </article>
+                } @empty {
+                  <div class="empty">
+                    <sf-icon name="cal"/>
+                    <strong>{{totals().all?'Нет подходящих записей':'План пока пуст'}}</strong>
+                    @if(totals().all){<button class="text" (click)="showPlan('all')">Все публикации</button>}
+                    @else{<button class="text" (click)="go('editor')">Создать первый черновик</button>}
+                  </div>
+                }
+              </section>
+              @if(page()==='home'){
+                <section class="panel inset">
+                  <div class="line start"><span class="symbol"><sf-icon name="clock"/></span><h2>Проверка плана</h2></div>
+                  <p class="muted">Проверьте, сколько постов одобрено на ближайшие 72 часа.</p>
+                  <small>{{period(p.community.intervalHours)}}</small>
+                  <button class="secondary" (click)="go('checks')">Открыть проверки</button>
+                </section>
+              }
+            </div>
+          }
+          @if(page()==='checks'){
+            <div class="split reverse">
+              <section class="panel inset">
+                <h2>Проверка плана</h2>
+                <p class="muted">Обработчик подсчитает одобренные посты на 72 часа вперёд и все записи на согласовании.</p>
+                <label>Расписание
+                  <select #interval [disabled]="busy()" (change)="change('schedule',{hours:+interval.value})">
+                    @for(h of hours;track h){<option [value]="h" [selected]="h===p.community.intervalHours">{{period(h)}}</option>}
+                  </select>
+                </label>
+                @if(p.community.nextCheck){<small>Следующая проверка · {{p.community.nextCheck | date:'dd.MM HH:mm'}}</small>}
+                <button class="primary" [disabled]="busy()" (click)="change('checks')">Проверить сейчас</button>
+              </section>
+              <section class="panel">
+                <div class="line item"><h2>Последние проверки</h2><button class="icon" aria-label="Обновить проверки" (click)="changeRefresh()" [disabled]="busy()"><sf-icon name="refresh"/></button></div>
+                @for(run of p.checks;track run.id){
+                  <article class="item">
+                    <small>{{run.createdAt | date:'dd.MM HH:mm'}} · {{run.scheduled?'Расписание':'Вручную'}}</small>
+                    @if(run.finishedAt){<div>Одобрено на 72 ч · <strong>{{run.approved}}</strong></div><div>На согласовании · {{run.waiting}}</div>}
+                    @else{<div role="status">В очереди…</div>}
+                  </article>
+                } @empty {<div class="empty"><sf-icon name="log"/>Проверок пока нет</div>}
+              </section>
+            </div>
+          }
+        } @else {
+          <section class="panel empty"><h2>Добавьте первое сообщество</h2><button class="primary" (click)="go('create')">Добавить сообщество</button></section>
+        }
+      }
+    </main>
+  </div>
 }
-</main>
+</div>

@@ -4,7 +4,9 @@ import json
 import os
 import time
 import urllib.request
+from html.parser import HTMLParser
 from urllib.error import HTTPError
+from urllib.parse import urljoin
 from datetime import datetime, timezone, timedelta
 
 base = "http://127.0.0.1:8787"
@@ -28,8 +30,44 @@ def call(path, body=None, expected=200, client=True):
             return json.loads(raw)
 
 
+class Stylesheets(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.urls = []
+
+    def handle_starttag(self, tag, attrs):
+        link = dict(attrs)
+        if tag == "link" and link.get("rel") == "stylesheet":
+            # Nginx CSP disallows inline JS, including print-to-screen onload tricks.
+            assert "onload" not in link and link.get("media", "all") in ("all", "screen"), link
+            self.urls.append(urljoin(base + "/", link["href"]))
+
+
+styles = Stylesheets()
 with http.open(base + "/", timeout=10) as page:
-    assert b"<sf-root" in page.read()
+    html = page.read().decode()
+    assert "<sf-root" in html
+    styles.feed(html)
+assert styles.urls, "Missing stylesheet link"
+css = b""
+for url in styles.urls:
+    assert url.startswith(base + "/"), url
+    with http.open(url, timeout=10) as asset:
+        assert asset.headers.get_content_type() == "text/css", url
+        css += asset.read()
+for selector in (b".signin", b".rail", b".kpi"):
+    assert selector in css, selector
+for name in ("goal.svg", "mark.svg"):
+    with http.open(base + "/" + name, timeout=10) as asset:
+        assert asset.headers.get_content_type() == "image/svg+xml" and b"<svg" in asset.read(), name
+try:
+    http.open(base + "/missing-stylesheet.css", timeout=10)
+except HTTPError as exc:
+    assert exc.code == 404
+else:
+    raise AssertionError("Missing stylesheets must not return the application HTML")
+print("PASS: stylesheet links, CSS, SVG and missing asset handling")
+
 call("communities", expected=401)
 call("login", {"password": "no"}, 403, client=False)
 call("login", {"password": "no"}, 401)

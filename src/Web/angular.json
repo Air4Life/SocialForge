@@ -14,6 +14,12 @@
             "index": "src/index.html",
             "browser": "src/main.ts",
             "styles": ["src/main.css"],
+            "assets": [{"glob": "**/*", "input": "public", "output": "/"}],
+            "optimization": {
+              "scripts": true,
+              "styles": {"minify": true, "inlineCritical": false},
+              "fonts": false
+            },
             "tsConfig": "tsconfig.json",
             "outputHashing": "all"
           }
