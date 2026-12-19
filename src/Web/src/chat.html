@@ -1,0 +1,115 @@
+@if(editor){
+  <section class="panel composer">
+    <button type="button" class="trigger line" (click)="toggle()" [attr.aria-expanded]="open()">
+      <span>Помощник ChatGPT</span><span aria-hidden="true">{{open()?'−':'+'}}</span>
+    </button>
+    @if(open()){
+      <div class="stack inside">
+        @if(account()?.enabled){
+          <div class="line">
+            <small>Используется план ChatGPT · {{account()?.label}}</small>
+            <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Расход и лимиты ↗</a>
+          </div>
+          @if(models().length){
+            <label>Модель
+              <select [(ngModel)]="model" [disabled]="busy()">
+                @for(m of models();track m.slug){<option [value]="m.slug">{{m.name}}</option>}
+              </select>
+            </label>
+            <label>Задание для ChatGPT
+              <textarea rows="3" [disabled]="busy()" maxlength="2500" [(ngModel)]="prompt"
+                placeholder="Напиши короткий пост о трёх способах сделать кухню уютнее без ремонта. Закончи вопросом к читателям."></textarea>
+            </label>
+            @if(draft.trim()){
+              <label class="check"><input type="checkbox" [(ngModel)]="useDraft" [disabled]="busy()"> Передать текст из редактора для доработки</label>
+            }
+            <small>В OpenAI уйдёт {{useDraft && draft.trim()?'задание и текст из редактора':'только задание'}}. Ответ появится здесь для проверки.</small>
+            <div class="actions">
+              <button class="primary" [disabled]="busy()||!prompt.trim()||!model" (click)="generate()">
+                {{busy()?'Готовим текст…':text()?'Ещё вариант':'Создать текст'}}
+              </button>
+              <button class="text" [disabled]="busy()" (click)="load()">Обновить модели</button>
+            </div>
+            @if(text()){
+              <div class="preview stack" aria-live="polite">
+                <strong>Предпросмотр · {{text().length}} / 5000</strong>
+                <p>{{text()}}</p>
+                <div class="actions">
+                  <button class="primary" [disabled]="busy()" (click)="apply()">Вставить в редактор</button>
+                  <button class="secondary" [disabled]="busy()" (click)="text.set('')">Убрать вариант</button>
+                </div>
+              </div>
+            }
+          }
+        } @else if(ready()){
+          <div class="line">
+            <small>Подключите план ChatGPT для создания и доработки текста.</small>
+            <button class="text" (click)="settings.emit()">Открыть настройки</button>
+          </div>
+        }
+        @if(busy()&&!models().length){<small role="status">Загружаем…</small>}
+        @if(error()){
+          <p role="alert">{{error()}}</p>
+          <div class="actions">
+            @if(!models().length){<button class="secondary" (click)="load()">Проверить подключение</button>}
+            <button class="text" (click)="settings.emit()">Настройки ChatGPT</button>
+          </div>
+        }
+      </div>
+    }
+  </section>
+} @else {
+  <section class="panel inset stack">
+    <div class="line">
+      <h2>ChatGPT</h2>
+      <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Расход и лимиты ↗</a>
+    </div>
+    @if(ready()){
+      @if(account();as a){
+        <div class="line">
+          <strong>{{a.label}}</strong>
+          <button class="secondary" (click)="disconnect()" [disabled]="busy()">Отключить ChatGPT</button>
+        </div>
+        @if(a.enabled){
+          <p class="muted">Доступ к плану разрешён. Откройте «Создать пост» → «Помощник ChatGPT», чтобы подготовить текст.</p>
+        } @else {
+          <p class="muted">Вход выполнен. Чтобы создавать тексты, разрешите использование плана ChatGPT при повторном входе.</p>
+        }
+      } @else {
+        <p class="muted">Создавайте тексты по заданию и редактируйте свои посты. Генерация расходует доступный лимит плана или баланс кредитов ChatGPT.</p>
+        @if(profiles().length){
+          <label>Аккаунт ChatGPT
+            <select [(ngModel)]="selected" [disabled]="busy()">
+              @for(p of profiles();track p.id){<option [value]="p.id">{{p.label}}</option>}
+              <option value="">Добавить аккаунт</option>
+            </select>
+          </label>
+        }
+      }
+      @if(!account()?.enabled){
+        @if(local){
+          <div class="actions">
+            <button data-oai-siwc-button class="connect" [disabled]="busy()" (click)="connect()">Continue with ChatGPT</button>
+          </div>
+          <small>Вход откроется на сайте OpenAI. Сеанс сохранится на этом сервере. Подключайте только личную установку SocialForge.</small>
+        } @else {
+          <small>Для входа откройте SocialForge по HTTP на 127.0.0.1 с вашим портом. Для своего сервера используйте локальный SSH-туннель.</small>
+        }
+      }
+    }
+    @if(busy()){<small role="status">Проверяем подключение…</small>}
+    @if(note()){<small role="status">{{note()}}</small>}
+    @if(error()){
+      <p role="alert">{{error()}}</p>
+      @if(!ready()){<div class="actions"><button class="secondary" (click)="load()">Повторить</button></div>}
+    }
+    <dialog #intro class="plan-dialog" aria-labelledby="chat-welcome" (close)="dismiss.emit()">
+      <div class="inset">
+        <h2 id="chat-welcome">ChatGPT подключён</h2>
+        <p>Генерация текста использует лимит вашего плана или баланс кредитов ChatGPT. Вы решаете, какой текст попадёт в черновик.</p>
+        <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Расход и лимиты ↗</a>
+        <div class="actions"><button class="primary" (click)="intro.close()">Понятно</button></div>
+      </div>
+    </dialog>
+  </section>
+}

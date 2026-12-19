@@ -6,7 +6,7 @@ import time
 import urllib.request
 from html.parser import HTMLParser
 from urllib.error import HTTPError
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse, parse_qs
 from datetime import datetime, timezone, timedelta
 
 base = "http://127.0.0.1:8787"
@@ -14,7 +14,7 @@ http = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cooki
 
 
 def call(path, body=None, expected=200, client=True, method=None):
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "Origin": base}
     if client:
         headers["X-SocialForge"] = "1"
     req = urllib.request.Request(base + "/api/" + path,
@@ -70,6 +70,10 @@ print("PASS: stylesheet links, CSS, SVG and missing asset handling")
 
 call("communities", expected=401)
 call("vk/status", expected=401)
+call("generators/chatgpt/status", expected=401)
+call("generators/chatgpt/generate", {}, expected=401)
+with http.open(base + "/auth/callback", timeout=10) as page:
+    assert b"<sf-root" in page.read() and page.headers["Referrer-Policy"] == "no-referrer"
 call("vk/start", {}, expected=401)
 with http.open(base + "/vk/callback", timeout=10) as page:
     assert b"<sf-root" in page.read()
@@ -78,6 +82,18 @@ call("login", {"password": "no"}, 401)
 call("login", {"password": os.environ["OWNER_PASSWORD"]}, 204)
 assert call("communities") == []
 assert call("vk/status")["connected"] is False
+assert call("generators/chatgpt/status")["profiles"] == []
+call("generators/chatgpt/start", {}, 403, client=False)
+start = urlparse(call("generators/chatgpt/start", {"profile": None})["url"])
+assert start.hostname == "auth.openai.com"
+args = parse_qs(start.query)
+assert args["redirect_uri"] == [base + "/auth/callback"]
+call("generators/chatgpt/callback", {"state": args["state"][0], "error": "access_denied"}, 400)
+missing = {"profile": "12345678-1234-1234-1234-123456789abc"}
+call("generators/chatgpt/models", missing, 400)
+call("generators/chatgpt/generate", dict(missing, prompt="demo", model="demo"), 400)
+assert call("generators/chatgpt/status")["profiles"] == []
+print("PASS: ChatGPT owner access, callback and declined consent without real credentials")
 call("vk/start", {}, 403, client=False)
 call("vk/start", {}, 400)
 call("vk/groups", {}, 400)

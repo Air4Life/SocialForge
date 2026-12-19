@@ -26,11 +26,32 @@ async function verify(browser) {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
+  let active = false;
+  const generated = [];
+  const profiles = [{id:'profile',label:'№1 · owner@example.org',active:true,enabled:true}];
   page.on('pageerror', e=>errors.push(e.message));
   await page.route('**/api/**', route=>{
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname;
+    if (path.startsWith('/api/generators/chatgpt/')) {
+      const name = path.split('/').at(-1);
+      if(name==='status')return route.fulfill({json:{profiles:active?profiles:[]}});
+      if(req.headers()['x-socialforge']!=='1'||req.headers().origin!=='http://127.0.0.1:8787')
+        errors.push('Missing session headers '+name);
+      const payload=req.postDataJSON();
+      if(name==='start')return route.fulfill({status:400,json:{message:'Test cancelled'}});
+      if(name==='callback' && payload.state==='demo' && payload.code==='reply' && payload.clientId==='client'){
+        active=true;
+        return route.fulfill({json:{profiles,welcome:true}});
+      }
+      if(name==='models' && active && payload.profile==='profile')
+        return route.fulfill({json:[{slug:'one',name:'First'},{slug:'two',name:'Second'}]});
+      if(name==='generate' && active){
+        generated.push(payload);
+        return route.fulfill({json:{text:'Подготовленный текст'}});
+      }
+    }
     if (path === '/api/communities') return route.fulfill({json: [community]});
     if (path === '/api/communities/group') return route.fulfill({json: plan});
     if (path === '/api/vk/status') return route.fulfill({json: {connected: true, kind: 'user'}});
@@ -126,6 +147,41 @@ async function verify(browser) {
   assert.equal(queuedTime,new Date(stamp).toISOString());
   assert.equal(await row.locator('[role=alert]').count(),0);
   console.log('PASS: 1051 empty report, seven dates, manual report, visible failed post and rescheduling');
+  await page.setViewportSize({width:1200,height:860});
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  await page.getByText('Continue with ChatGPT').click();
+  await page.getByText('Test cancelled').waitFor();
+  await page.goto('http://127.0.0.1:8787/auth/callback?code=reply&state=demo&client_id=client');
+  await page.getByText('Понятно',{exact:true}).click();
+  assert.equal(page.url(),'http://127.0.0.1:8787/');
+  await page.getByRole('button',{name:'Отключить ChatGPT'}).waitFor();
+  await page.getByRole('button',{name:'Обзор',exact:true}).click();
+  await page.getByText('Создать пост',{exact:true}).click();
+  const field=page.getByLabel('Текст публикации',{exact:true});
+  await field.fill('Мой текст');
+  await page.getByRole('button',{name:'Помощник ChatGPT'}).click();
+  await page.getByLabel('Модель',{exact:true}).selectOption('two');
+  await page.getByLabel('Задание для ChatGPT').fill('Задание');
+  await page.getByRole('button',{name:'Создать текст'}).click();
+  await page.getByText('Подготовленный текст',{exact:true}).waitFor();
+  assert.equal(await field.inputValue(),'Мой текст');
+  assert.deepEqual(generated,[{profile:'profile',model:'two',prompt:'Задание',draft:null}]);
+  for(const width of [1440,390,320]){
+    await page.setViewportSize({width,height:860});
+    assert(await page.locator('.composer').evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth),width);
+  }
+  await page.getByLabel('Передать текст из редактора').check();
+  await page.getByText('Ещё вариант').click();
+  const apply=page.getByText('Вставить в редактор');
+  page.once('dialog',d=>d.dismiss());
+  await apply.click();
+  assert.equal(generated[1].draft,'Мой текст');
+  assert.equal(await field.inputValue(),'Мой текст');
+  page.once('dialog',d=>d.accept());
+  await apply.click();
+  assert.equal(await field.inputValue(),'Подготовленный текст');
+  assert.equal(generated.length,2);
+  console.log('PASS: ChatGPT sign-in return, model choice, mobile preview, explicit draft sharing and replacement');
   assert.deepEqual(errors, []);
   console.log('PASS: overview metrics, selected date, sync, mobile layout, deletion guards, cancel and confirm');
 }

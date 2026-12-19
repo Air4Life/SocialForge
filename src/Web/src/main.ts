@@ -3,6 +3,7 @@ import {bootstrapApplication} from '@angular/platform-browser';
 import {FormsModule} from '@angular/forms';
 import {DatePipe, NgTemplateOutlet} from '@angular/common';
 import {IconComponent} from './icons';
+import {ChatPanel, ChatError, finishChat} from './chat';
 
 class VkRequestError extends Error {
   readonly vkCode:number|null;
@@ -37,7 +38,7 @@ type Filter = 'all' | Post['state'];
 type Page = 'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
 
 @Component({
-  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent], templateUrl:'./main.html'
+  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel], templateUrl:'./main.html'
 })
 class Workspace {
   auth = signal(false);
@@ -49,6 +50,7 @@ class Workspace {
   page = signal<Page>('home');
   menu = signal(false);
   dark = signal(false);
+  chatWelcome = signal(false);
   showPassword = false;
   password = '';
   name = '';
@@ -158,9 +160,14 @@ class Workspace {
   constructor(){
     try{this.dark.set(localStorage.getItem('sf-theme')==='dark')}catch{}
     const callback=window.location.pathname==='/vk/callback' ? new URLSearchParams(window.location.search) : null;
-    if(callback)window.history.replaceState(null,'','/');
+    const chat=window.location.pathname==='/auth/callback' ? new URLSearchParams(window.location.search) : null;
+    if(callback||chat)window.history.replaceState(null,'','/');
     void this.run(async()=>{
       await this.load();
+      if(chat){
+        try{this.chatWelcome.set((await finishChat(chat)).welcome)}
+        finally{this.go('settings')}
+      }
       if(callback){
         this.go('vk');
         if(callback.has('error') || !callback.get('code')){
@@ -170,7 +177,7 @@ class Workspace {
         await this.getStatus();
         await this.fetchGroups();
       }
-    },!callback);
+    },!callback&&!chat);
     setInterval(()=>{
       const view=this.plan();
       if(this.auth() && view && !this.busy() && !this.deleting() && !this.scheduling() && !this.editingDay() && !document.hidden){
@@ -188,6 +195,7 @@ class Workspace {
     try{localStorage.setItem('sf-theme',this.dark()?'dark':'light')}catch{}
   }
   go(target:Page){
+    if(target!=='settings')this.chatWelcome.set(false);
     this.menu.set(false);this.page.set(target);this.error.set('');
     this.filter.set('all');this.selectedDay.set(null);window.scrollTo(0,0);
   }
@@ -220,12 +228,16 @@ class Workspace {
       if(code==='401'){
         this.clear();
         if(!initial)this.error.set('Проверьте пароль владельца или войдите заново.');
-      } else this.error.set(e instanceof VkRequestError?e.message:code==='409'?'Конфликт данных. Проверьте VK ID, дату и статус записи.':
+      } else this.error.set(e instanceof VkRequestError||e instanceof ChatError?e.message:code==='409'?'Конфликт данных. Проверьте VK ID, дату и статус записи.':
         code==='400'?'Проверьте заполнение полей и время публикации.':
         code==='429'?'Слишком много попыток входа. Повторите позже.':'Сервис недоступен. Повторите попытку.');
     } finally { this.busy.set(false); this.loading.set(false); }
   }
+  chatExpired(){
+    this.clear();this.error.set('Сеанс владельца завершён. Войдите заново.');
+  }
   private clear(){
+    this.chatWelcome.set(false);
     this.vkStatus.set(null);this.managed.set(null);this.listRestricted.set(false);this.linkTarget='';this.publicId=null;
     this.deleting.set(null);this.scheduling.set(null);this.editingDay.set(null);this.reportDate.set(null);
     this.plan.set(null);this.groups.set([]);this.auth.set(false);

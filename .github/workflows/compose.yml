@@ -14,7 +14,7 @@ jobs:
         run: bash ops/start.sh
       - name: Verify VK key access from the running API container
         run: python3 tests/vk-key.py
-      - name: Test the Angular overview and delete confirmation with fixture data
+      - name: Test the Angular overview, editor and confirmations with fixture data
         run: |
           npm install --prefix "$RUNNER_TEMP/ui" --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
           NODE_PATH="$RUNNER_TEMP/ui/node_modules" node tests/overview.cjs
@@ -44,7 +44,7 @@ jobs:
           docker compose up -d --wait --wait-timeout 180
           docker compose exec -T api grep -qx persisted /data/media/probe
           test "$(docker compose exec -T db psql -U socialforge -d socialforge -Atc 'SELECT count(*) FROM "Posts"')" = 1
-      - name: Test VK and upgrade a populated database without network access to VK
+      - name: Test ChatGPT, VK and database upgrade on an isolated network
         run: |
           set -euo pipefail
           set -a

@@ -3,6 +3,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 mkdir -p secrets/vk
+# Only the API needs write access to the optional ChatGPT session.
+if [[ ! -e secrets/chatgpt && ! -L secrets/chatgpt ]]; then
+    mkdir -m 700 secrets/chatgpt
+    if [[ $(id -u) == 0 && -f .env ]]; then
+        uid=$(sed -n 's/^SF_UID=\([0-9]\+\)$/\1/p' .env)
+        gid=$(sed -n 's/^SF_GID=\([0-9]\+\)$/\1/p' .env)
+        chown "${uid:-1654}:${gid:-1654}" secrets/chatgpt
+    fi
+fi
 # Add the independent encryption key once when upgrading from the local-only release.
 ensure_vk_key() {
     if ! grep -q '^VK_TOKEN_KEY=' .env; then

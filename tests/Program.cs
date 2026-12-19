@@ -17,6 +17,8 @@ static async Task Reject(Func<Task> act)
     throw new Exception("Expected rejection");
 }
 
+await ChatTests.Run();
+
 var cs = new NpgsqlConnectionStringBuilder {
     Host="db", Database="vk_test", Username="socialforge",Password=Environment.GetEnvironmentVariable("DB_PASSWORD")
 };

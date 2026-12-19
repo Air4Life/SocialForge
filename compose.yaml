@@ -43,6 +43,11 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ./secrets/chatgpt
+        target: /run/socialforge/chatgpt
+        bind:
+          create_host_path: false
     networks: [private, edge]
     environment:
       <<: *db-env

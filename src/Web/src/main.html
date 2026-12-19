@@ -289,6 +289,7 @@
           </section>
         </div>
       } @else if(page()==='settings'){
+        <sf-chat [draft]="body" [welcome]="chatWelcome()" (dismiss)="chatWelcome.set(false)" (expired)="chatExpired()"/>
         <section class="panel">
           <div class="line item"><h2>Оформление</h2><button class="secondary" (click)="theme()">{{dark()?'Светлая тема':'Тёмная тема'}}</button></div>
           <div class="item"><h2>Рабочее пространство</h2><p class="muted">Контент-план и проверки хранятся на сервере.</p><button class="text" (click)="connectPage()">Настроить ВКонтакте</button></div>
@@ -412,6 +413,7 @@
             </div>
           }
           @if(page()==='editor'){
+            <sf-chat [editor]="true" [draft]="body" (insert)="body=$event" (settings)="go('settings')" (expired)="chatExpired()"/>
             <form class="panel inset" (ngSubmit)="draft()">
               <h2>{{p.community.name}}</h2>
               <label>Текст публикации<textarea name="body" placeholder="Напишите текст поста" rows="7" required maxlength="5000" [(ngModel)]="body"></textarea></label>

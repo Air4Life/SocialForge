@@ -1,0 +1,14 @@
+:host{display:block;margin-bottom:16px}
+.composer{max-width:860px}
+.stack{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.inside{padding:0 20px 20px}
+.trigger{width:100%;padding:15px 20px;text-align:left;color:var(--accent);font-size:16px}
+.trigger span+span{font-size:22px;line-height:1}
+.connect{background:var(--ink);color:var(--paper);padding:12px 20px;border-radius:24px}
+.preview{background:var(--bg);padding:16px;border-radius:12px}
+.preview p{white-space:pre-wrap}
+.check{display:flex;align-items:center;gap:10px;cursor:pointer}
+.check input{width:17px;height:17px;flex-shrink:0;accent-color:var(--accent)}
+small{overflow-wrap:anywhere}
+select{max-width:480px}
+@media(max-width:540px){.trigger{padding:14px 16px}.inside{padding:0 16px 16px}}

@@ -64,6 +64,16 @@ builder.Services.AddAuthentication("owner").AddCookie("owner", options =>
 });
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<VkAuth>();
+builder.Services.AddSingleton(sp => new ChatGptSession("/run/socialforge/chatgpt", sp.GetRequiredService<IHttpClientFactory>()));
+builder.Services.AddSingleton<ITextGenerator, ChatGptGenerator>();
+builder.Services.AddHttpClient("chatgpt", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(35);
+    client.MaxResponseContentBufferSize = 2_097_152;
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AllowAutoRedirect = false, UseCookies = false
+}).RemoveAllLoggers();
 builder.Services.AddScoped<VkService>();
 builder.Services.AddHostedService<VkScheduler>();
 builder.Services.AddHttpClient<VkClient>(client => {
@@ -108,6 +118,7 @@ app.MapPost("/api/login", async (Login input, HttpContext ctx) =>
 
 var api = app.MapGroup("/api").RequireAuthorization();
 api.MapVk();
+api.MapGenerators();
 api.MapPost("/logout", async (HttpContext ctx) =>
 {
     await ctx.SignOutAsync("owner");
