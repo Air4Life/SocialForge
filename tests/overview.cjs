@@ -20,7 +20,7 @@ const community = {id: 'group', name: 'Demo', vkId: 12345, vk, goal: 10000, inte
 const plan = {community, checks: [], posts: ['queued', 'published', 'unknown', 'sending'].map(delivery=>({
   id: delivery, body: 'Post ' + delivery, plannedAt, delivery, state: 'approved', wallId: delivery === 'published' ? 321 : null
 }))};
-let deletes = 0;
+let deletes = 0, queuedTime = '';
 
 async function verify(browser) {
   const page = await browser.newPage();
@@ -39,6 +39,21 @@ async function verify(browser) {
       vk.statsError = 'stats.get · ВК 1051';
       return route.fulfill({status: 204});
     }
+    if (path === '/api/vk/group/days' && req.method() === 'POST') {
+      const day=req.postDataJSON();
+      if (day.vkId!==community.vkId || day.reach!==157 || day.subscribed!==0 || day.visitors!==null)
+        errors.push('Unexpected manual report');
+      vk.enteredDays=[{...day,date:day.date+'T00:00:00Z'}];
+      return route.fulfill({status:204});
+    }
+    if (path === '/api/vk/group/posts/missed' && req.method() === 'POST') {
+      const body=req.postDataJSON();
+      if (body.vkId!==community.vkId || body.action!=='queue' || body.expectedDelivery!=='failed')
+        errors.push('Expected explicit scheduling only');
+      queuedTime=body.plannedAt;
+      Object.assign(plan.posts.find(p=>p.id==='missed'),{plannedAt:queuedTime,delivery:'queued',deliveryError:null});
+      return route.fulfill({status:204});
+    }
     if (path === '/api/communities/group/posts/queued' && req.method() === 'DELETE' &&
         req.headers()['x-socialforge'] === '1' && url.searchParams.get('state') === 'approved' &&
         url.searchParams.get('delivery') === 'queued') {
@@ -56,12 +71,12 @@ async function verify(browser) {
   await metric('9');
   await metric('246');
   assert.equal(await summary.getByText('—', {exact: true}).count(), 2);
-  await page.getByLabel('День отчёта ВК').selectOption({index: 1});
+  await page.getByLabel('День отчёта ВК').selectOption('2026-01-11');
   await metric('187');
   await page.getByRole('button', {name:'Обновить статистику ВК'}).click();
   await metric('10');
   await metric('187');
-  await summary.getByText('Посмотреть причину').waitFor();
+  await summary.getByText('stats.get · ВК 1051').waitFor();
   for (const width of [1440, 1011, 790, 390, 320]) {
     await page.setViewportSize({width, height: 880});
     assert(await summary.evaluate(el=>el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), width);
@@ -81,6 +96,36 @@ async function verify(browser) {
   await page.locator('article').getByText('Post queued').waitFor({state:'detached'});
   assert.equal(deletes, 1);
   assert.equal(await page.locator('article').count(), 3);
+  // Simulate a group with no accessible reports and a failed, overdue publication.
+  vk.days=[];
+  plan.posts=[{id:'missed',body:'Unsent',state:'approved',delivery:'failed',deliveryError:'groups.getById · HTTP 503.',
+    plannedAt:new Date(Date.now()-60000).toISOString(),wallId:null}];
+  await page.reload();
+  await summary.getByText('stats.get · ВК 1051').waitFor();
+  for (const label of ['Охват','Посетители','Подписки','Отписки']) await metric(label);
+  assert.equal(await page.getByLabel('День отчёта ВК').locator('option').count(),7);
+  await page.getByLabel('День отчёта ВК').selectOption({index:1});
+  await summary.getByText('Внести вручную').click();
+  await dialog.getByLabel('Охват').fill('157');
+  await dialog.getByLabel('Подписки',{exact:true}).fill('0');
+  await dialog.getByText('Сохранить').click();
+  await metric('157');
+  await metric('Внесено вручную');
+  const row=page.locator('article').filter({hasText:'Unsent'});
+  await row.getByText('Ошибка отправки').waitFor();
+  await row.getByText('groups.getById · HTTP 503.').waitFor();
+  await row.getByText('Запланировать в ВК').click();
+  const submit=dialog.getByRole('button',{name:'Запланировать',exact:true});
+  await dialog.getByText('Укажите новое время в будущем.').waitFor();
+  assert(await submit.isDisabled());
+  const future=new Date(Date.now()+3600000);
+  const stamp=new Date(future.getTime()-future.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  await dialog.locator('input[type=datetime-local]').fill(stamp);
+  await submit.click();
+  await row.getByText('В очереди ВК').waitFor();
+  assert.equal(queuedTime,new Date(stamp).toISOString());
+  assert.equal(await row.locator('[role=alert]').count(),0);
+  console.log('PASS: 1051 empty report, seven dates, manual report, visible failed post and rescheduling');
   assert.deepEqual(errors, []);
   console.log('PASS: overview metrics, selected date, sync, mobile layout, deletion guards, cancel and confirm');
 }

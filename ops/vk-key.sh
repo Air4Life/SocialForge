@@ -8,12 +8,21 @@ umask 077
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 mode=save
 if [[ ${1:-} == --check ]]; then mode=check; shift; fi
+suffix=
+option=
+label="Ключ сообщества"
+if [[ ${1:-} == --stats ]]; then
+    suffix=.stats
+    option="--stats "
+    label="Пользовательский токен с доступом к статистике группы"
+    shift
+fi
 if [[ $# != 1 || ! $1 =~ ^[1-9][0-9]{0,15}$ ]]; then
-    fail "Использование: bash ops/vk-key.sh [--check] ЧИСЛОВОЙ_ID_ГРУППЫ"
+    fail "Использование: bash ops/vk-key.sh [--check] [--stats] ЧИСЛОВОЙ_ID_ГРУППЫ"
 fi
 group=$1
 dir=secrets/vk
-file="$dir/$group.token"
+file="$dir/$group$suffix.token"
 
 # Run the checks under the same container UID and mount as the API. Never print key contents.
 check_api() {
@@ -34,7 +43,7 @@ check_api() {
         [ -r "$f" ] && ( : < "$f" ) || { echo "Ошибка открытия $1.token. Сверьте владельца файла с UID API."; exit 1; }
         [ -s "$f" ] && [ "$(stat -c %s "$f")" -le 8192 ] || { echo "Файл пуст или превышает 8192 байта."; exit 1; }
         echo "OK: API может открыть $1.token. Запросов к ВК не было."
-    ' sh "$group"
+    ' sh "$group$suffix"
 }
 
 [[ ! -L secrets && ! -L $dir ]] || fail "Каталог ключей не должен быть символической ссылкой."
@@ -55,11 +64,11 @@ mkdir -p "$dir"
 [[ -w $dir && -x $dir ]] || fail "Нет доступа к $dir. Проверьте владельца каталога."
 if [[ -e $file || -L $file ]]; then
     [[ -f $file && ! -L $file ]] || fail "Нельзя заменять ссылку или каталог."
-    read -r -p "Заменить ключ для группы $group? [y/N] " answer </dev/tty
+    read -r -p "Заменить $file? [y/N] " answer </dev/tty
     [[ $answer == y ]] || exit 1
 fi
 unset token
-IFS= read -rs -p "Ключ сообщества $group (скрытый ввод): " token </dev/tty
+IFS= read -rs -p "$label $group (скрытый ввод): " token </dev/tty
 printf '\n'
 if [[ -z $token || $token =~ [[:space:]] || ${#token} -gt 8192 ]]; then
     fail "Ожидается один ключ без пробелов."
@@ -73,5 +82,5 @@ echo "Сохранён $file. Повторно вводить ключ для п
 if command -v docker >/dev/null && [[ -f compose.yaml && -f .env ]]; then
     check_api
 else
-    echo "После запуска API выполните bash ops/vk-key.sh --check $group"
+    echo "После запуска API выполните bash ops/vk-key.sh --check $option$group"
 fi

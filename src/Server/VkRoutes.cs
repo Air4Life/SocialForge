@@ -29,6 +29,7 @@ public static class VkRoutes
             Results.Ok(new { id=await service.Link(input,ct) }));
         vk.MapPost("/{id:guid}/key",(Guid id,VkKeyChoice input,VkService service,CancellationToken ct)=>service.SetGroupKey(id,input,ct));
         vk.MapPost("/{id:guid}/sync",(Guid id,VkService service,CancellationToken ct)=>service.Sync(id,ct));
+        vk.MapPost("/{id:guid}/days",(Guid id,VkEnteredDay input,VkService service,CancellationToken ct)=>service.SaveDay(id,input,ct));
         vk.MapPost("/{id:guid}/mode",(Guid id,VkMode input,VkService service,CancellationToken ct)=>service.Mode(id,input,ct));
         vk.MapPost("/{id:guid}/unlink",(Guid id,VkService service,CancellationToken ct)=>service.Disconnect(id,ct));
         vk.MapPost("/{id:guid}/posts/{postId:guid}",(Guid id,Guid postId,VkSend input,VkService service,CancellationToken ct)=>

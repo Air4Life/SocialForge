@@ -6,6 +6,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
 static void Require(bool ok) { if (!ok) throw new Exception("VK assertion failed"); }
@@ -196,6 +198,22 @@ try
     Require(!c.VkData!.Contains("test-token") && !saved.Managed && c.VkError==null);
     Console.WriteLine("PASS: ID link stats denied, successful in-place refresh, saved reports after denial with publishing key");
     Require(c.Vk!.GroupKey && !JsonSerializer.Serialize(c).Contains("fake-group-key") && handler.Sent==2);
+    var entered = new VkEnteredDay(12345,DateOnly.FromDateTime(DateTime.UtcNow),157,null,0,4);
+    await Reject(()=>service.SaveDay(c.Id,entered with { VkId=44 },ct));
+    await Reject(()=>service.SaveDay(c.Id,entered with { Reach=-1 },ct));
+    await service.SaveDay(c.Id,entered,ct);
+    var statsFile=Path.Combine(dir.FullName,"12345.stats.token");
+    await File.WriteAllTextAsync(statsFile,"stats-only");
+    await service.Sync(c.Id,ct);
+    Require(c.Vk!.StatsKey && c.Vk.GroupKey && c.Vk.StatsError==null && c.Vk.Days.Single().Reach==492);
+    Require(!JsonSerializer.Serialize(c).Contains("stats-only") && !c.VkData!.Contains("stats-only"));
+    Require(c.Vk.EnteredDays!.Single() is {Reach:157,Visitors:null,Subscribed:0,Unsubscribed:4});
+    await service.SaveDay(c.Id,entered with {Reach=null,Subscribed=null,Unsubscribed=null},ct);
+    Require(c.Vk!.EnteredDays!.Length==0);
+    File.Delete(statsFile);
+    await service.Sync(c.Id,ct);
+    Require(!c.Vk!.StatsKey && c.Vk.StatsError!.Contains("1051") && c.Vk.Days.Single().Reach==492);
+    Console.WriteLine("PASS: per-group stats token isolation, manual values and cached VK reports after 1051");
     var manual=new Post {CommunityId=c.Id, Body="test", State="approved", PlannedAt=DateTime.UtcNow.AddHours(2)};
     db.Add(manual);
     await db.SaveChangesAsync();
@@ -205,26 +223,77 @@ try
     handler.KeyId=12345;
     await service.Deliver(c.Id,manual.Id,new("publish",12345),ct);
     Require(manual.Delivery=="published" && handler.Sent==3);
+    await service.Mode(c.Id,new("auto"),ct);
+    var missed=new Post {CommunityId=c.Id,Body="test",State="approved",PlannedAt=DateTime.UtcNow.AddMinutes(-1)};
+    db.Add(missed);
+    await db.SaveChangesAsync();
+    await service.Tick(ct);
+    Require(handler.Sent==3 && missed.Delivery=="none");
+    var queue=new VkSend("queue",12345,DateTimeOffset.UtcNow.AddMinutes(2),"none");
+    await Reject(()=>service.Deliver(c.Id,missed.Id,queue with { PlannedAt=DateTimeOffset.UtcNow.AddHours(-1) },ct));
+    await Reject(()=>service.Deliver(c.Id,missed.Id,queue with { ExpectedDelivery="failed" },ct));
+    var binding=c.VkBinding;
+    c.VkBinding="wrong-owner";
+    await Reject(()=>service.Deliver(c.Id,missed.Id,queue,ct));
+    c.VkBinding=binding;
+    // Put back the original expired read token. The verified group handles the write.
+    var grant=await db.VkGrants.SingleAsync();
+    grant.Encrypted=before;
+    await db.SaveChangesAsync();
+    await service.Deliver(c.Id,missed.Id,queue,ct);
+    missed.PlannedAt=DateTime.UtcNow.AddSeconds(-2);
+    await db.SaveChangesAsync();
+    handler.PermissionFailures=3;
+    await service.Tick(ct);
+    Require(missed.Delivery=="failed" && missed.DeliveryError!.Contains("groups.getTokenPermissions") &&
+        missed.DeliveryError.Contains("503") && !missed.DeliveryError.Contains("fake-group-key") && handler.Sent==3);
+    await service.Tick(ct);
+    Require(handler.Sent==3 && handler.PermissionFailures==0);
+
+    var retry=queue with { PlannedAt=DateTimeOffset.UtcNow.AddSeconds(2), ExpectedDelivery="failed" };
+    await service.Deliver(c.Id,missed.Id,retry,ct);
+    Require(missed.Delivery=="queued" && missed.DeliveryError==null && missed.PlannedAt==retry.PlannedAt!.Value.UtcDateTime);
+    handler.PermissionFailures=1;
+    // Exercise the real background timer in a fresh service scope, with no network access to VK.
+    await using (var services=new ServiceCollection()
+        .AddDbContext<Store>(options=>options.UseNpgsql(cs.ConnectionString))
+        .AddSingleton(auth).AddSingleton(client).AddScoped<VkService>().BuildServiceProvider())
+    using (var scheduler=new VkScheduler(services.GetRequiredService<IServiceScopeFactory>(),auth,NullLogger<VkScheduler>.Instance))
+    {
+        await scheduler.StartAsync(ct);
+        for (var i=0; i<80; i++)
+        {
+            await Task.Delay(250);
+            if (await db.Posts.AsNoTracking().AnyAsync(p=>p.Id==missed.Id && p.Delivery=="published")) break;
+        }
+        await scheduler.StopAsync(ct);
+    }
+    await db.Entry(missed).ReloadAsync();
+    await service.Tick(ct);
+    Require(missed.Delivery=="published" && missed.WallId==321 && handler.Sent==4 && handler.Refreshes==1);
+    Require(handler.PermissionFailures==0);
+    await Reject(()=>service.Deliver(c.Id,missed.Id,retry,ct));
+    Console.WriteLine("PASS: scheduled group post on timer, transient check retry, no user token refresh or duplicate post");
     await service.SetGroupKey(c.Id,new(12345,false),ct);
     Require(!c.Vk!.GroupKey && c.VkMode=="manual");
     Console.WriteLine("PASS: groups.get 1051, public import, community wall permission, identity and explicit delivery");
 }
 finally { dir.Delete(true); }
 await service.Disconnect(null,ct);
-Require(!await db.VkGrants.AnyAsync() && c.Vk==null && c.NextSync==null && await db.Posts.CountAsync()==3);
+Require(!await db.VkGrants.AnyAsync() && c.Vk==null && c.NextSync==null && await db.Posts.CountAsync()==4);
 config["VK_CLIENT_ID"]=config["VK_REDIRECT_URI"]="";
 config["VK_SERVICE_TOKEN"]="test-token";
 var callsBeforeService=handler.StatsCalls;
 await service.Link(new(12345,c.Id,false),ct);
 Require(c.Vk?.Managed==false && c.Vk.StatsError!.Contains("Сервисный ключ") && handler.StatsCalls==callsBeforeService);
 await Reject(()=>service.Mode(c.Id,new("auto"),ct));
-Require(handler.Sent==3);
+Require(handler.Sent==4);
 Console.WriteLine("PASS: v1 migration, OAuth state, PKCE, refresh, binding, stats permissions, queue, deduplication, uncertain delivery, disconnect, read-only");
 
 sealed class FakeVk : HttpMessageHandler
 {
     public string Challenge="";
-    public int Sent, Refreshes, StatsCalls;
+    public int Sent, Refreshes, StatsCalls, PermissionFailures;
     public bool DenyStats,Timeout,DenyList,NoWall;
     public long KeyId;
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
@@ -243,8 +312,19 @@ sealed class FakeVk : HttpMessageHandler
                 user_id=77,state=form["state"].ToString(),scope="groups"});
         }
         if (uri.Host!="api.vk.com") throw new Exception("Unexpected destination");
+        if (form["access_token"]=="stats-only")
+        {
+            if (uri.AbsolutePath!="/method/stats.get" || form["group_id"]!="12345")
+                throw new Exception("Unexpected use of stats token");
+            return Ok(new {response=new[]{new {period_from=1700000000,reach=new {reach=492}}}});
+        }
         if (form["access_token"]=="fake-group-key")
         {
+            if (uri.AbsolutePath=="/method/groups.getTokenPermissions" && PermissionFailures>0)
+            {
+                PermissionFailures--;
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable){Content=new StringContent("fake-group-key")};
+            }
             if (uri.AbsolutePath=="/method/groups.getTokenPermissions")
                 return Ok(new {response=new {permissions=new[]{new {name=NoWall?"photos":"wall"}}}});
             if (uri.AbsolutePath=="/method/groups.getById" && !form.ContainsKey("group_ids") && !form.ContainsKey("group_id"))

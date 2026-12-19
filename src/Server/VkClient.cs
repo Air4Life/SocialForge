@@ -4,7 +4,8 @@ public record VkGroup(long Id, string Name, string? Photo, long? Members, string
 public record WallEntry(long Id, string Text, DateTime Date, long? Views, long? Likes, long? Comments, long? Shares);
 public record VkDay(DateTime Date, long? Reach, long? Visitors, long? Subscribed, long? Unsubscribed);
 public record VkSnapshot(VkGroup Group, bool Managed, DateTime Updated, WallEntry[] Posts, VkDay[] Days,
-    string? WallError, string? StatsError, DateTime? WallUpdated, DateTime? StatsUpdated, bool GroupKey = false);
+    string? WallError, string? StatsError, DateTime? WallUpdated, DateTime? StatsUpdated, bool GroupKey = false,
+    bool StatsKey = false, VkDay[]? EnteredDays = null);
 
 internal static class JsonFields
 {
@@ -24,7 +25,7 @@ internal static class JsonFields
 
 public sealed class VkClient(HttpClient http)
 {
-    private static async Task<JsonElement> Send(HttpClient client, string endpoint,
+    private static async Task<JsonElement> Send(HttpClient client, string endpoint, string operation,
         Dictionary<string,string> fields, CancellationToken ct)
     {
         try
@@ -35,9 +36,20 @@ public sealed class VkClient(HttpClient http)
             using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct));
             return doc.RootElement.Clone();
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or IOException)
         {
-            throw new VkFailure("ВК не подтвердил запрос. Проверьте подключение к ВК.", true);
+            // Never persist HTTP bodies, exception messages, URIs or credentials.
+            var (reason, retry) = e switch
+            {
+                HttpRequestException { StatusCode: { } status } => ($"HTTP {(int)status}", (int)status is 408 or 429 or >= 500),
+                HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => ("ошибка DNS", true),
+                HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => ("ошибка TLS", false),
+                OperationCanceledException => ("истекло время ожидания ответа", true),
+                JsonException => ("получен некорректный ответ", true),
+                _ => ("ошибка соединения", true)
+            };
+            throw new VkFailure($"{operation} · {reason}.", uncertain:true, transient:retry);
         }
     }
 
@@ -48,7 +60,7 @@ public sealed class VkClient(HttpClient http)
         fields["redirect_uri"]=redirect;
         fields["device_id"]=device;
         fields["state"]=state;
-        var result = await Send(http,"https://id.vk.com/oauth2/auth",fields,ct);
+        var result = await Send(http,"https://id.vk.com/oauth2/auth","VK ID",fields,ct);
         if (result.Str("state") != state || string.IsNullOrWhiteSpace(result.Str("access_token")) ||
             result.Num("user_id") is not > 0 || result.Num("expires_in") is not (> 0 and <= 315360000))
             throw new VkFailure("VK ID не подтвердил вход. Проверьте приложение, права и адрес возврата.");
@@ -61,12 +73,32 @@ public sealed class VkClient(HttpClient http)
     private static DateTime available;
     private async Task<JsonElement> Call(VkAccess access, string method, Dictionary<string,string> fields, CancellationToken ct)
     {
+        // Only idempotent reads may be repeated. In particular never replay wall.post
+        // after a timeout, even when the server returned a transient error.
+        var retries = method switch
+        {
+            "groups.getTokenPermissions" or "groups.getById" => 2,
+            "groups.get" or "stats.get" or "wall.get" => 1,
+            _ => 0
+        };
+        for (var attempt=0; ; attempt++)
+        {
+            try { return await CallOnce(access,method,fields,ct); }
+            catch (VkFailure ex) when (ex.Transient && attempt < retries)
+            {
+                await Task.Delay(attempt==0 ? 650 : 1800,ct);
+            }
+        }
+    }
+
+    private async Task<JsonElement> CallOnce(VkAccess access, string method, Dictionary<string,string> fields, CancellationToken ct)
+    {
         var delay = available - DateTime.UtcNow;
         if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
         available = DateTime.UtcNow.AddMilliseconds(360);
         fields["v"]="5.199";
         fields["access_token"]=access.Token;
-        var root = await Send(http, "https://api.vk.com/method/" + method, fields, ct);
+        var root = await Send(http, "https://api.vk.com/method/" + method, method, fields, ct);
         if (root.Field("error").Num("error_code") is long code)
         {
             var text = code switch
@@ -81,11 +113,11 @@ public sealed class VkClient(HttpClient http)
                 100 => "Проверьте номер сообщества и параметры.",
                 _ => "ВК отклонил запрос."
             };
-            throw new VkFailure($"{method} · ВК {code}. {text}", code is 1 or 10, code);
+            throw new VkFailure($"{method} · ВК {code}. {text}", code is 1 or 10, code, transient:code is 1 or 6 or 10);
         }
         var result = root.Field("response");
         if (result.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
-            throw new VkFailure("Неожиданный ответ ВК.", true);
+            throw new VkFailure($"{method} · неожиданный ответ ВК.", true, transient:true);
         return result;
     }
 

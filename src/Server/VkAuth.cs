@@ -4,8 +4,9 @@ using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 
-public sealed class VkFailure(string message, bool uncertain = false, long? vkCode = null) : Exception(message)
+public sealed class VkFailure(string message, bool uncertain = false, long? vkCode = null, bool transient = false) : Exception(message)
 {
+    public bool Transient { get; } = transient;
     public bool Uncertain { get; } = uncertain;
     public long? VkCode { get; } = vkCode;
 }
@@ -125,14 +126,30 @@ public sealed class VkAuth(IConfiguration config)
         await db.SaveChangesAsync(ct);
     }
 
+    private VkAccess ConfiguredAccess()
+    {
+        var value = Kind == "user" ? User : Service;
+        return new(value, Kind + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))), Kind == "service");
+    }
+
+    private string Identity(VkTokens tokens) => $"vkid:{App}:{tokens.UserId}";
+
+    // A previously enabled group key authenticates the post itself. Verify the account
+    // binding locally without refreshing an unrelated read token at delivery time.
+    public async Task CheckGroupOwner(Store db, string? binding, CancellationToken ct)
+    {
+        Check();
+        if (Kind == "service") throw new VkFailure("Включён режим чтения.");
+        var owner = Kind == "oauth"
+            ? Identity(Decrypt(await db.VkGrants.SingleOrDefaultAsync(ct) ?? throw new VkFailure("Подключите VK ID.")))
+            : ConfiguredAccess().Binding;
+        if (owner != binding) throw new VkFailure("Изменилось подключение. Проверьте аккаунт и привязку группы.");
+    }
+
     public async Task<VkAccess> Access(Store db, VkClient client, CancellationToken ct)
     {
         Check();
-        if (Kind != "oauth")
-        {
-            var value = Kind == "user" ? User : Service;
-            return new(value, Kind + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))), Kind == "service");
-        }
+        if (Kind != "oauth") return ConfiguredAccess();
         var grant = await db.VkGrants.SingleOrDefaultAsync(ct) ?? throw new VkFailure("Подключите VK ID.");
         var tokens = Decrypt(grant);
         if (tokens.Until <= DateTime.UtcNow.AddMinutes(1))
@@ -147,16 +164,23 @@ public sealed class VkAuth(IConfiguration config)
             grant.Encrypted = Encrypt(tokens);
             await db.SaveChangesAsync(CancellationToken.None);
         }
-        return new(tokens.Access, $"vkid:{App}:{tokens.UserId}", false);
+        return new(tokens.Access, Identity(tokens), false);
     }
 
-    public async Task<VkAccess> GroupKey(long id, CancellationToken ct)
+    public async Task<VkAccess> GroupKey(long id, CancellationToken ct) =>
+        await ReadKey(id,false,ct) ?? throw new VkFailure("Нет ключа сообщества.");
+
+    public Task<VkAccess?> StatsKey(long id, CancellationToken ct) => ReadKey(id,true,ct);
+
+    private async Task<VkAccess?> ReadKey(long id, bool stats, CancellationToken ct)
     {
-        if (id <= 0 || Kind == "service") throw new VkFailure("Для отправки подключите аккаунт ВК.");
+        if (id <= 0 || Kind == "service") throw new VkFailure("Подключите аккаунт ВК.");
         var dir = config["VK_GROUP_KEY_DIR"] ?? "/run/socialforge/vk";
-        var path = Path.Combine(dir, $"{id}.token");
+        var file = stats ? $"{id}.stats.token" : $"{id}.token";
+        var path = Path.Combine(dir, file);
+        var option = stats ? "--stats " : "";
         VkFailure LocalError(string reason) =>
-            new($"{reason} Проверка на сервере без ввода ключа — bash ops/vk-key.sh --check {id}");
+            new($"{reason} Проверка на сервере без ввода ключа — bash ops/vk-key.sh --check {option}{id}");
         try
         {
             // FileInfo.Exists also returns false for access errors. Preserve the actual failure.
@@ -164,15 +188,17 @@ public sealed class VkAuth(IConfiguration config)
                 throw LocalError("У API не подключён каталог ключей secrets/vk.");
             var attributes = File.GetAttributes(path);
             if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
-                throw LocalError($"Путь {id}.token должен указывать на обычный файл, без символических ссылок.");
+                throw LocalError($"Путь {file} должен указывать на обычный файл, без символических ссылок.");
             long size = new FileInfo(path).Length;
-            if (size == 0) throw LocalError($"Файл {id}.token пуст.");
-            if (size > 8192) throw LocalError($"Файл {id}.token превышает 8192 байта.");
+            if (size == 0) throw LocalError($"Файл {file} пуст.");
+            if (size > 8192) throw LocalError($"Файл {file} превышает 8192 байта.");
             var token = (await File.ReadAllTextAsync(path, ct)).Trim();
             if (token.Length==0 || token.Any(char.IsWhiteSpace))
-                throw LocalError($"В {id}.token ожидается один ключ без пробелов.");
-            return new(token, $"community:{id}", false);
+                throw LocalError($"В {file} ожидается один ключ без пробелов.");
+            return stats ? new VkAccess(token, $"stats:{id}", true) : new VkAccess(token, $"community:{id}", false);
         }
+        catch (FileNotFoundException) when (stats) { return null; }
+        catch (DirectoryNotFoundException) when (stats) { return null; }
         catch (DirectoryNotFoundException)
         {
             throw LocalError("Контейнер API не видит каталог ключей secrets/vk.");
@@ -180,15 +206,15 @@ public sealed class VkAuth(IConfiguration config)
         catch (FileNotFoundException e)
         {
             if (e.FileName == dir) throw LocalError("Контейнер API не видит каталог ключей secrets/vk.");
-            throw LocalError($"В контейнере API нет {id}.token. Сверьте ID сообщества и каталог установки.");
+            throw LocalError($"В контейнере API нет {file}. Сверьте ID сообщества и каталог установки.");
         }
         catch (UnauthorizedAccessException)
         {
-            throw LocalError($"У API нет доступа к {id}.token. Проверьте права каталога и владельца файла.");
+            throw LocalError($"У API нет доступа к {file}. Проверьте права каталога и владельца файла.");
         }
         catch (IOException)
         {
-            throw LocalError($"Ошибка чтения {id}.token в контейнере API.");
+            throw LocalError($"Ошибка чтения {file} в контейнере API.");
         }
     }
 

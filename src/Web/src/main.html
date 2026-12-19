@@ -209,9 +209,9 @@
                     }
                   }
                 </div>
-                <small>{{p.community.vkMode==='manual'?'Обновление по кнопке.':'Обновление каждый час.'}}
-                  @if(p.community.nextSync){ Следующее · {{p.community.nextSync | date:'dd.MM HH:mm'}}.}
-                  @if(p.community.vkMode==='auto'){ Отправятся только одобренные посты, которые вы отдельно поставили в очередь.}
+                <small>{{p.community.vkMode==='manual'?'Обновление по кнопке.':'Синхронизация данных ВК каждый час.'}}
+                  @if(p.community.nextSync){ Следующая · {{p.community.nextSync | date:'dd.MM HH:mm'}}.}
+                  @if(p.community.vkMode==='auto'){ Очередь отправки проверяется каждые 5 секунд. Для отложенной публикации нажмите «Запланировать в ВК» в контент-плане.}
                   @else if(v.managed||v.groupKey){ Отправка постов только вручную.}
                 </small>
               </div>
@@ -242,7 +242,17 @@
                 <div class="item">
                   <h2>Статистика ВК по дням</h2>
                   @if(v.statsUpdated){<small>До 7 дней · {{v.statsError || p.community.vkError ? 'сохранено' : 'обновлено'}} {{v.statsUpdated | date:'dd.MM HH:mm'}}</small>}
+                  @if(v.statsKey){<small>Отдельный пользовательский токен для отчётов</small>}
                   @if(v.statsError){<p role="status" class="vk-notice">{{v.statsError}}</p>}
+                  @if(v.statsError && vkStatus()?.kind!=='service'){
+                    <details class="stats-help">
+                      <summary>Как получить отчёты</summary>
+                      <p>Для автоматической загрузки нужен пользовательский доступ к stats.get. Ключ публикации сообщества для этого не подходит.</p>
+                      <p>Если есть разрешённый ВК пользовательский токен с этим правом, сохраните его на сервере для этой группы и нажмите «Обновить».</p>
+                      <code>bash ops/vk-key.sh --stats {{v.group.id}}</code>
+                      <p>Также можно внести показатели вручную за выбранный день на «Обзоре».</p>
+                    </details>
+                  }
                 </div>
                 @for(day of v.days;track day.date){
                   <div class="item"><strong>{{day.date | date:'dd.MM.yyyy':'UTC'}}</strong>
@@ -309,6 +319,24 @@
               }
             </div>
             @if(p.community.vk; as v){
+              <dialog #dayDialog class="plan-dialog" aria-labelledby="day-title" (close)="editingDay.set(null)">
+                @if(editingDay(); as entry){
+                  <form class="inset" #dayForm="ngForm" (ngSubmit)="saveDay(dayDialog)">
+                    <h2 id="day-title">Показатели за {{entry.date | date:'dd.MM.yyyy'}}</h2>
+                    <p class="muted">{{v.group.name}} · Перенесите значения из статистики ВК. Неизвестные поля оставьте пустыми.</p>
+                    <div class="fields">
+                      @for(field of dailyFields;track field.key){
+                        <label>{{field.label}}<input type="number" [name]="field.key" min="0" max="9007199254740991" step="1" [(ngModel)]="entry[field.key]"></label>
+                      }
+                    </div>
+                    <small>Данные ВК имеют приоритет. Чтобы убрать ручной отчёт, очистите все поля и сохраните.</small>
+                    <div class="actions">
+                      <button type="button" class="secondary" (click)="dayDialog.close()">Отмена</button>
+                      <button class="primary" [disabled]="busy() || dayForm.invalid">Сохранить</button>
+                    </div>
+                  </form>
+                }
+              </dialog>
               <section class="panel vk-overview">
                 <div class="item line">
                   <div class="line start"><span class="vk-logo"><sf-icon name="vk"/></span><h2>Статистика ВК</h2></div>
@@ -332,26 +360,30 @@
                   <div class="item vk-row">
                     <div>
                       <select aria-label="День отчёта ВК" [ngModel]="day.date" (ngModelChange)="reportDate.set($event)">
-                        @for(option of v.days;track option.date){
-                          <option [value]="option.date">За {{option.date | date:'dd.MM.yyyy':'UTC'}}</option>
+                        @for(option of reportDates();track option){
+                          <option [value]="option">За {{option | date:'dd.MM.yyyy'}}</option>
                         }
                       </select>
-                      @if(v.statsUpdated){<small>{{v.statsError || p.community.vkError ? 'Сохранено' : 'Обновлено'}} {{v.statsUpdated | date:'dd.MM HH:mm'}}</small>}
+                      @if(day.source==='vk'){
+                        @if(v.statsUpdated){<small>{{v.statsError || p.community.vkError ? 'Сохранено' : 'Обновлено'}} {{v.statsUpdated | date:'dd.MM HH:mm'}}</small>}
+                      } @else {
+                        <small>{{day.source==='manual'?'Внесено вручную':'Нет данных за день'}}</small>
+                        <button class="text" [disabled]="busy()" (click)="editDay(dayDialog)">{{day.source==='manual'?'Изменить показатели':'Внести вручную'}}</button>
+                      }
                     </div>
                     <dl class="wall-summary">
-                      <div><dt>Охват</dt><dd>{{number(day.reach)}}</dd></div>
-                      <div><dt>Посетители</dt><dd>{{number(day.visitors)}}</dd></div>
-                      <div><dt>Подписались</dt><dd>{{number(day.subscribed)}}</dd></div>
-                      <div><dt>Ушли</dt><dd>{{number(day.unsubscribed)}}</dd></div>
+                      @for(field of dailyFields;track field.key){
+                        <div><dt>{{field.label}}</dt><dd>{{number(day[field.key])}}</dd></div>
+                      }
                     </dl>
                   </div>
-                } @else if(!v.statsError){
-                  <p class="item muted">ВК пока не вернул отчёты по дням.</p>
                 }
                 @if(p.community.vkError || v.wallError || v.statsError){
                   <div class="item muted" role="status">
-                    {{p.community.vkError || (v.wallError && v.statsError) ? 'Данные ВК не обновились.' : v.statsError ? 'Отчёты по дням не обновились.' : 'Сводка по записям не обновилась.'}}
-                    <button class="text" (click)="connectPage()">Посмотреть причину</button>
+                    @if(p.community.vkError){<p>{{p.community.vkError}}</p>}
+                    @if(v.wallError){<p>{{v.wallError}}</p>}
+                    @if(v.statsError){<p>{{v.statsError}}</p>}
+                    <button class="text" (click)="connectPage()">Настройки ВК</button>
                   </div>
                 }
               </section>
@@ -384,14 +416,32 @@
               <h2>{{p.community.name}}</h2>
               <label>Текст публикации<textarea name="body" placeholder="Напишите текст поста" rows="7" required maxlength="5000" [(ngModel)]="body"></textarea></label>
               <label>Дата и время на устройстве<input type="datetime-local" name="when" required [(ngModel)]="when"></label>
-              <small>После одобрения отдельно подтвердите отправку в ВК.</small>
+              <small>Дата в плане сама по себе не запускает отправку. После одобрения нажмите «Запланировать в ВК».</small>
               <div class="actions"><button class="primary" [disabled]="busy() || !body.trim() || !when">Сохранить черновик</button>
                 <button type="button" class="secondary" (click)="go('plan')">К плану</button>
               </div>
             </form>
           }
           @if(page()==='home'||page()==='plan'){
-            <dialog #deleteDialog class="delete-dialog" aria-labelledby="delete-title" (close)="deleting.set(null)">
+            <dialog #scheduleDialog class="plan-dialog" aria-labelledby="schedule-title" (close)="scheduling.set(null)">
+              @if(scheduling(); as target){
+                <form class="inset" (ngSubmit)="schedulePost(scheduleDialog)">
+                  <h2 id="schedule-title">Запланировать публикацию</h2>
+                  <div>
+                    <small>{{p.community.vk?.group?.name}} · ВК №{{p.community.vkId}}</small>
+                    <p class="wall-text">{{target.body}}</p>
+                  </div>
+                  <label>Дата и время · {{scheduleZone}}<input type="datetime-local" name="scheduleWhen" required [(ngModel)]="scheduleWhen"></label>
+                  @if(!validTime()){<small>Укажите новое время в будущем.</small>}
+                  <small>В указанное время SocialForge отправит этот пост на стену группы.</small>
+                  <div class="actions">
+                    <button type="button" class="secondary" (click)="scheduleDialog.close()">Отмена</button>
+                    <button class="primary" [disabled]="busy() || !validTime()">Запланировать</button>
+                  </div>
+                </form>
+              }
+            </dialog>
+            <dialog #deleteDialog class="plan-dialog delete-dialog" aria-labelledby="delete-title" (close)="deleting.set(null)">
               <div class="inset">
                 <h2 id="delete-title">Удалить публикацию?</h2>
                 @if(deleting(); as target){
@@ -428,24 +478,33 @@
                         @else{<p>{{post.body}}</p>}
                         <small>{{post.plannedAt | date:'dd.MM.yyyy · HH:mm'}}</small>
                       </div>
-                      <span class="badge" [attr.data-state]="post.state">{{post.state==='draft'?'Черновик':states[post.state]}}</span>
+                      <span class="badge" [attr.data-state]="post.delivery==='none'?post.state:post.delivery" [class.attention]="needsAttention(post)">{{statusLabel(post)}}</span>
                       @if(page()==='home' && canDelete(post)){
                         <button class="icon remove" [disabled]="busy()" aria-label="Удалить публикацию" title="Удалить публикацию" (click)="deleting.set(post); deleteDialog.showModal()"><sf-icon name="trash"/></button>
                       }
                     </div>
+                    @if(post.deliveryError){<p role="alert">{{post.deliveryError}}</p>}
+                    @if(post.state==='approved' && post.delivery==='none' && p.community.vk){
+                      <small>{{needsAttention(post)?'Время в плане прошло. ':''}}Отправка в ВК не запланирована.</small>
+                    }
+                    @if(page()==='home' && post.delivery==='unknown'){<small>Проверьте стену ВК. Повторная отправка заблокирована.</small>}
+                    @if(page()==='home' && post.state==='approved' && (post.delivery==='none'||post.delivery==='failed') && p.community.vkMode==='auto'){
+                      <div class="actions"><button class="text" [disabled]="busy()" (click)="planDelivery(post,scheduleDialog)"><sf-icon name="clock"/>Запланировать в ВК</button></div>
+                    }
                     @if(page()==='plan'){
-                      @if(post.deliveryError){<p role="alert">{{post.deliveryError}}</p>}
                       <div class="actions">
                         @if(post.delivery==='published'){
                           <a [href]="'https://vk.com/wall-'+p.community.vkId+'_'+post.wallId" target="_blank" rel="noopener noreferrer">Опубликовано в ВК ↗</a>
                         } @else if(post.delivery==='queued'){
-                          <strong>В очереди ВК</strong><button class="secondary" [disabled]="busy()" (click)="send(post,'cancel')">Отменить отправку</button>
+                          <button class="secondary" [disabled]="busy()" (click)="send(post,'cancel')">Отменить отправку</button>
                         } @else if(post.delivery==='sending'){<small>Отправка…</small>}
                         @else if(post.delivery==='unknown'){<small>Результат неизвестен. Проверьте стену. Повторная отправка заблокирована.</small>}
                         @else if(post.state==='approved' && (p.community.vk?.managed||p.community.vk?.groupKey)){
                           <button class="primary" [disabled]="busy()" (click)="send(post,'publish')">Опубликовать в ВК сейчас</button>
                           @if(p.community.vkMode==='auto'){
-                            <button class="secondary" [disabled]="busy()" (click)="send(post,'queue')">В очередь ВК</button>
+                            <button class="secondary" [disabled]="busy()" (click)="planDelivery(post,scheduleDialog)"><sf-icon name="clock"/>Запланировать в ВК</button>
+                          } @else {
+                            <button class="text" (click)="connectPage()">Настроить режим «По расписанию»</button>
                           }
                         }
                         @if(post.state!=='approved'){

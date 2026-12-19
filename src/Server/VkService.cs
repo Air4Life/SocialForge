@@ -3,7 +3,8 @@ using Microsoft.EntityFrameworkCore;
 public record VkLink(long VkId, Guid? CommunityId, bool Managed);
 public record VkMode(string Mode);
 public record VkKeyChoice(long VkId, bool Enabled);
-public record VkSend(string Action, long VkId);
+public record VkSend(string Action, long VkId, DateTimeOffset? PlannedAt = null, string? ExpectedDelivery = null);
+public record VkEnteredDay(long VkId, DateOnly Date, long? Reach, long? Visitors, long? Subscribed, long? Unsubscribed);
 
 public sealed class VkService(Store db, VkAuth auth, VkClient client)
 {
@@ -90,13 +91,41 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
         catch (VkFailure e) { wallError=e.Message; }
         // A user may have access to stats.get even when groups.get is unavailable.
         // Only the bound user credential is used here, never the publishing key.
+        var statsKey = false;
         if (!access.ReadOnly)
         {
-            try { days=await client.Stats(access,id,ct); statsUpdated=DateTime.UtcNow; }
+            try
+            {
+                var separate = await auth.StatsKey(id,ct);
+                statsKey = separate != null;
+                days = await client.Stats(separate ?? access,id,ct);
+                statsUpdated = DateTime.UtcNow;
+            }
             catch (VkFailure e) { statsError=e.Message; }
         }
         else statsError = "Для отчётов по дням нужен вход через VK ID или пользовательский токен. Сервисный ключ их не поддерживает.";
-        return new(profile,managed,DateTime.UtcNow,posts,days,wallError,statsError,wallUpdated,statsUpdated,old?.GroupKey ?? false);
+        return new(profile,managed,DateTime.UtcNow,posts,days,wallError,statsError,wallUpdated,statsUpdated,
+            old?.GroupKey ?? false,statsKey,old?.EnteredDays);
+    }
+
+    public async Task SaveDay(Guid id, VkEnteredDay input, CancellationToken ct)
+    {
+        var c = await Find(id,ct);
+        if (c.Vk is not { } snapshot || c.VkId!=input.VkId || snapshot.Group.Id!=input.VkId)
+            throw new VkFailure("Проверьте подключение группы.");
+        var today=DateOnly.FromDateTime(DateTime.UtcNow);
+        // Allow the browser's calendar day to differ from UTC by one day.
+        if (input.Date<today.AddDays(-7) || input.Date>today.AddDays(1) ||
+            new[]{input.Reach,input.Visitors,input.Subscribed,input.Unsubscribed}.Any(n=>n is <0 or >9007199254740991))
+            throw new VkFailure("Проверьте дату и счётчики за последние семь дней.");
+        var date=input.Date.ToDateTime(TimeOnly.MinValue,DateTimeKind.Utc);
+        if (snapshot.Days.Any(d=>d.Date.Date==date))
+            throw new VkFailure("За этот день уже есть отчёт ВК. Обновите страницу.");
+        var entered=(snapshot.EnteredDays ?? []).Where(d=>d.Date!=date).ToList();
+        if ((input.Reach ?? input.Visitors ?? input.Subscribed ?? input.Unsubscribed) != null)
+            entered.Add(new(date,input.Reach,input.Visitors,input.Subscribed,input.Unsubscribed));
+        c.Vk=snapshot with { EnteredDays=entered.OrderByDescending(d=>d.Date).Take(7).ToArray() };
+        await db.SaveChangesAsync(ct);
     }
 
     public async Task Sync(Guid id,CancellationToken ct)
@@ -163,7 +192,8 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
     {
         var c=await Find(id,ct);
         var post=await db.Posts.SingleOrDefaultAsync(p=>p.Id==postId && p.CommunityId==id,ct);
-        if (post == null || post.State!="approved" || request.VkId!=c.VkId || c.Vk is not ({ Managed:true } or { GroupKey:true }))
+        if (post == null || post.State!="approved" || post.WallId!=null || request.VkId!=c.VkId ||
+            c.Vk is not ({ Managed:true } or { GroupKey:true }) || c.Vk.Group.Id!=request.VkId)
             throw new VkFailure("Проверьте группу и одобрение записи.");
         if (request.Action=="cancel" && post.Delivery=="queued")
         {
@@ -174,9 +204,16 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
         if (scheduled ? post.Delivery!="queued" || c.VkMode!="auto" || post.PlannedAt>DateTime.UtcNow :
             post.Delivery is not ("none" or "failed"))
             throw new VkFailure("Статус отправки изменился. Обновите план.");
-        if (request.Action=="queue" && !scheduled && c.VkMode=="auto" && post.PlannedAt>DateTime.UtcNow)
+        if (request.Action=="queue" && !scheduled)
         {
-            await Bound(c,ct);
+            if (c.VkMode!="auto") throw new VkFailure("Включите режим «По расписанию» в разделе «ВКонтакте».");
+            if (request.ExpectedDelivery!=null && request.ExpectedDelivery!=post.Delivery)
+                throw new VkFailure("Статус отправки изменился. Обновите план.");
+            var when=request.PlannedAt?.UtcDateTime ?? post.PlannedAt;
+            if (c.Vk.GroupKey) await auth.CheckGroupOwner(db,c.VkBinding,ct);
+            else await Bound(c,ct);
+            if (when<=DateTime.UtcNow) throw new VkFailure("Время прошло. Выберите новое время публикации.");
+            post.PlannedAt=when;
             post.Delivery="queued";
             post.DeliveryError=null;
             await db.SaveChangesAsync(ct);
@@ -188,18 +225,23 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
         {
             if (scheduled && post.PlannedAt < DateTime.UtcNow.AddMinutes(-15))
                 throw new VkFailure("Пропущено время отправки. Опубликуйте вручную.");
-            access=await Bound(c,ct);
-            if (c.Vk!.GroupKey)
+            if (c.Vk.GroupKey)
             {
-                if (access.ReadOnly) throw new VkFailure("Включён режим чтения.");
+                await auth.CheckGroupOwner(db,c.VkBinding,ct);
                 access=await VerifiedKey(request.VkId,ct);
             }
-            else await RequireEditor(access,request.VkId,ct);
+            else
+            {
+                access=await Bound(c,ct);
+                await RequireEditor(access,request.VkId,ct);
+            }
+            if (scheduled && post.PlannedAt < DateTime.UtcNow.AddMinutes(-15))
+                throw new VkFailure("Пропущено время отправки. Выберите новое время публикации.");
         }
         catch (VkFailure ex)
         {
             post.Delivery="failed";
-            post.DeliveryError=ex.Message;
+            post.DeliveryError="Запрос на публикацию не отправлялся. " + ex.Message;
             await db.SaveChangesAsync(ct);
             return;
         }

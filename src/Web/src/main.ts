@@ -13,11 +13,12 @@ interface VkStatus {
   scope:string; redirect:string|null; problem:string|null;
 }
 interface VkGroup {id:number; name:string; members:number|null; photo:string|null; description:string|null}
+interface VkDay {date:string; reach:number|null; visitors:number|null; subscribed:number|null; unsubscribed:number|null}
 interface VkSnapshot {
   group:VkGroup; managed:boolean; groupKey:boolean; updated:string; wallError:string|null; statsError:string|null;
   wallUpdated:string|null; statsUpdated:string|null;
   posts:{id:number; text:string; date:string; views:number|null; likes:number|null; comments:number|null; shares:number|null}[];
-  days:{date:string; reach:number|null; visitors:number|null; subscribed:number|null; unsubscribed:number|null}[];
+  days:VkDay[]; enteredDays:VkDay[]|null; statsKey:boolean;
 }
 type VkMode = 'manual'|'sync'|'auto';
 interface Community {
@@ -61,10 +62,36 @@ class Workspace {
   filter = signal<Filter>('all');
   selectedDay = signal<number|null>(null);
   deleting = signal<Post|null>(null);
+  scheduling = signal<Post|null>(null);
+  scheduleWhen = '';
+  scheduleZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  editingDay = signal<VkDay|null>(null);
+  dailyFields = [
+    {key:'reach',label:'Охват'}, {key:'visitors',label:'Посетители'},
+    {key:'subscribed',label:'Подписки'}, {key:'unsubscribed',label:'Отписки'}
+  ] as const;
   reportDate = signal<string|null>(null);
+  recentDates = computed(()=>Array.from({length:7},(_,index)=>{
+    const d=new Date(this.today());
+    d.setDate(d.getDate()-index);
+    return this.localStamp(d).slice(0,10);
+  }));
+  reportDates = computed(()=>{
+    const vk=this.plan()?.community.vk;
+    // Keep cached VK days selectable during an outage even if they are older.
+    return [...new Set([...this.recentDates(),...(vk?.days ?? []).map(d=>d.date.slice(0,10))])].sort().reverse();
+  });
   report = computed(()=>{
-    const days=this.plan()?.community.vk?.days ?? [];
-    return days.find(day=>day.date===this.reportDate()) ?? days[0];
+    const vk=this.plan()?.community.vk;
+    const dates=this.reportDates();
+    const selected=this.reportDate();
+    const manual=(vk?.enteredDays ?? []).filter(d=>dates.includes(d.date.slice(0,10)));
+    const date=selected && dates.includes(selected) ? selected :
+      (vk?.days[0] ?? manual[0])?.date.slice(0,10) ?? dates[0];
+    const official=vk?.days.find(d=>d.date.startsWith(date));
+    const entered=manual.find(d=>d.date.startsWith(date));
+    const values=official ?? entered ?? {reach:null,visitors:null,subscribed:null,unsubscribed:null};
+    return {...values,date,source:official?'vk':entered?'manual':'empty'};
   });
   vkStatus = signal<VkStatus|null>(null);
   managed = signal<VkGroup[]|null>(null);
@@ -104,7 +131,13 @@ class Workspace {
   });
   rows = computed(()=>{
     const list=this.plan()?.posts ?? [];
-    if(this.page()==='home') return list.filter(p=>p.delivery!=='published' && Date.parse(p.plannedAt)>=this.now()).slice(0,4);
+    if(this.page()==='home'){
+      const pending=list.filter(p=>p.delivery!=='published');
+      const issues=pending.filter(p=>this.needsAttention(p)).reverse().slice(0,3);
+      const upcoming=pending.filter(p=>!this.needsAttention(p) &&
+        (p.delivery==='queued'||p.delivery==='sending'||Date.parse(p.plannedAt)>this.now())).slice(0,4);
+      return [...issues,...upcoming];
+    }
     return list.filter(p=>(this.filter()==='all'||p.state===this.filter()) &&
       (this.selectedDay()===null||this.midnight(Date.parse(p.plannedAt))===this.selectedDay()));
   });
@@ -140,7 +173,7 @@ class Workspace {
     },!callback);
     setInterval(()=>{
       const view=this.plan();
-      if(this.auth() && view && !this.busy() && !this.deleting() && !document.hidden){
+      if(this.auth() && view && !this.busy() && !this.deleting() && !this.scheduling() && !this.editingDay() && !document.hidden){
         this.now.set(Date.now());
         if(view.posts.some(p=>p.delivery==='sending'||(p.delivery==='queued' && Date.parse(p.plannedAt)<=Date.now())) ||
            (view.community.nextSync && Date.parse(view.community.nextSync)<=Date.now()) ||
@@ -194,7 +227,7 @@ class Workspace {
   }
   private clear(){
     this.vkStatus.set(null);this.managed.set(null);this.listRestricted.set(false);this.linkTarget='';this.publicId=null;
-    this.deleting.set(null);this.reportDate.set(null);
+    this.deleting.set(null);this.scheduling.set(null);this.editingDay.set(null);this.reportDate.set(null);
     this.plan.set(null);this.groups.set([]);this.auth.set(false);
     this.body='';this.when='';this.name='';this.vkId=null;this.showPassword=false;this.go('home');
   }
@@ -207,8 +240,7 @@ class Workspace {
   }
   private async read(id:string){
     const result=await this.request<Plan>('communities/'+id);
-    if(this.plan()?.community.id!==id || !result.community.vk?.days.some(day=>day.date===this.reportDate()))
-      this.reportDate.set(null);
+    if(this.plan()?.community.id!==id || !result.community.vk)this.reportDate.set(null);
     this.plan.set(result);
     this.groups.update(rows=>rows.map(g=>g.id===id?result.community:g));
     this.now.set(Date.now());
@@ -279,10 +311,61 @@ class Workspace {
       await this.load(c?.id);this.go('vk');
     });
   }
-  send(post:Post,action:'publish'|'queue'|'cancel'){
+  needsAttention(post:Post){
+    return post.delivery==='failed' || post.delivery==='unknown' ||
+      (post.state==='approved' && post.delivery==='none' && !!this.plan()?.community.vk && Date.parse(post.plannedAt)<=this.now());
+  }
+  statusLabel(post:Post){
+    if(post.delivery==='queued')return 'В очереди ВК';
+    if(post.delivery==='sending')return 'Отправляется';
+    if(post.delivery==='published')return 'Опубликовано';
+    if(post.delivery==='failed')return 'Ошибка отправки';
+    if(post.delivery==='unknown')return 'Проверьте стену';
+    return post.state==='draft'?'Черновик':this.states[post.state];
+  }
+  private localStamp(d:Date){
+    return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  }
+  planDelivery(post:Post,dialog:HTMLDialogElement){
+    const date=new Date(post.plannedAt);
+    this.scheduleWhen=date.getTime()>Date.now()?this.localStamp(date):'';
+    this.scheduling.set(post);
+    dialog.showModal();
+  }
+  validTime(){
+    const date=new Date(this.scheduleWhen);
+    return date.getTime()>this.now() && this.localStamp(date)===this.scheduleWhen;
+  }
+  schedulePost(dialog:HTMLDialogElement){
+    const c=this.plan()?.community, post=this.scheduling();
+    this.now.set(Date.now());
+    if(!c?.vk || !post || !this.validTime() || this.busy())return;
+    const plannedAt=new Date(this.scheduleWhen).toISOString();
+    dialog.close();
+    void this.run(async()=>{
+      await this.request('vk/'+c.id+'/posts/'+post.id,{action:'queue',vkId:c.vkId,plannedAt,expectedDelivery:post.delivery});
+      await this.read(c.id);
+    });
+  }
+  editDay(dialog:HTMLDialogElement){
+    const {date,reach,visitors,subscribed,unsubscribed}=this.report();
+    this.editingDay.set({date,reach,visitors,subscribed,unsubscribed});
+    dialog.showModal();
+  }
+  saveDay(dialog:HTMLDialogElement){
+    const c=this.plan()?.community, entry=this.editingDay();
+    if(!c?.vk || !entry || this.busy())return;
+    dialog.close();
+    void this.run(async()=>{
+      await this.request('vk/'+c.id+'/days',{...entry,vkId:c.vkId});
+      this.reportDate.set(entry.date);
+      await this.read(c.id);
+    });
+  }
+  send(post:Post,action:'publish'|'cancel'){
     const c=this.plan()?.community;
     if(!c?.vk || !c.vkId)return;
-    const question=action==='cancel'?'Отменить отправку':action==='publish'?'Опубликовать сейчас':'Опубликовать '+new Date(post.plannedAt).toLocaleString('ru-RU');
+    const question=action==='cancel'?'Отменить отправку':'Опубликовать сейчас';
     if(!confirm(question+' в «'+c.vk.group.name+'» (vk.com/club'+c.vkId+')?\n\n'+post.body))return;
     void this.run(async()=>{
       await this.request('vk/'+c.id+'/posts/'+post.id,{action,vkId:c.vkId});

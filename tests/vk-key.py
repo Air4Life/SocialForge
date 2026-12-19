@@ -9,9 +9,9 @@ path = Path("secrets/vk") / (group + ".token")
 sample = secrets.token_hex(32)
 
 
-def check(ident, expected, success=False):
+def check(ident, expected, success=False, stats=False):
     result = subprocess.run(
-        ["bash", "ops/vk-key.sh", "--check", ident],
+        ["bash", "ops/vk-key.sh", "--check", *(["--stats"] if stats else []), ident],
         capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
     output = result.stdout + result.stderr
     assert sample not in output
@@ -25,6 +25,13 @@ with tempfile.NamedTemporaryFile(dir=path.parent, mode="w") as tmp:
     path.hardlink_to(tmp.name)
     try:
         check(group, "OK:", True)
+        check(group, "Сверьте номер", stats=True)
+        stats_path = path.with_suffix(".stats.token")
+        stats_path.hardlink_to(tmp.name)
+        try:
+            check(group, "OK:", True, stats=True)
+        finally:
+            stats_path.unlink()
         path.chmod(0)
         check(group, "Ошибка открытия")
         path.chmod(0o600)
