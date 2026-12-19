@@ -107,8 +107,32 @@ try
 {
     config["VK_GROUP_KEY_DIR"]=dir.FullName;
     var file=Path.Combine(dir.FullName,"12345.token");
-    await Reject(()=>service.SetGroupKey(c.Id,new(12345,true),ct));
+    async Task CheckFailure(string expected)
+    {
+        try { await service.SetGroupKey(c.Id,new(12345,true),ct); }
+        catch (VkFailure e) when (e.Message.Contains(expected) &&
+            e.Message.Contains("--check 12345") && !e.Message.Contains("fake-group-key")) { return; }
+        throw new Exception("Expected a specific local VK key error");
+    }
+    await CheckFailure("нет 12345.token");
+    await File.WriteAllTextAsync(file,"");
+    await CheckFailure("пуст");
+    await File.WriteAllTextAsync(file,new string('x',8193));
+    await CheckFailure("8192");
+    await File.WriteAllTextAsync(file,"fake-group-key with spaces");
+    await CheckFailure("без пробелов");
+    File.Delete(file);
+    File.CreateSymbolicLink(file, "missing-target");
+    await CheckFailure("без символических ссылок");
+    File.Delete(file);
     await File.WriteAllTextAsync(file,"fake-group-key");
+    if (OperatingSystem.IsLinux())
+    {
+        File.SetUnixFileMode(file, UnixFileMode.None);
+        try { await CheckFailure("нет доступа"); }
+        finally { File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
+    }
+    Console.WriteLine("PASS: missing, empty, oversized, malformed, symlink and unreadable VK key errors");
     handler.KeyId=999;
     await Reject(()=>service.SetGroupKey(c.Id,new(12345,true),ct));
     handler.KeyId=12345;

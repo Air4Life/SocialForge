@@ -12,6 +12,8 @@ jobs:
           persist-credentials: false
       - name: Build and start disposable environment
         run: bash ops/start.sh
+      - name: Verify VK key access from the running API container
+        run: python3 tests/vk-key.py
       - name: Check API, worker and persisted content
         run: |
           set -euo pipefail

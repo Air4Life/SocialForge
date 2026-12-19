@@ -154,18 +154,41 @@ public sealed class VkAuth(IConfiguration config)
     {
         if (id <= 0 || Kind == "service") throw new VkFailure("Для отправки подключите аккаунт ВК.");
         var dir = config["VK_GROUP_KEY_DIR"] ?? "/run/socialforge/vk";
-        var file = new FileInfo(Path.Combine(dir, $"{id}.token"));
+        var path = Path.Combine(dir, $"{id}.token");
+        VkFailure LocalError(string reason) =>
+            new($"{reason} Проверка на сервере без ввода ключа — bash ops/vk-key.sh --check {id}");
         try
         {
-            if (!file.Exists || file.LinkTarget != null || file.Length is < 1 or > 8192)
-                throw new VkFailure($"Ключ недоступен. На сервере выполните bash ops/vk-key.sh {id}");
-            var token = (await File.ReadAllTextAsync(file.FullName, ct)).Trim();
-            if (token.Length==0 || token.Any(char.IsWhiteSpace)) throw new VkFailure("Проверьте формат ключа сообщества.");
+            // FileInfo.Exists also returns false for access errors. Preserve the actual failure.
+            if ((File.GetAttributes(dir) & FileAttributes.Directory) == 0)
+                throw LocalError("У API не подключён каталог ключей secrets/vk.");
+            var attributes = File.GetAttributes(path);
+            if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                throw LocalError($"Путь {id}.token должен указывать на обычный файл, без символических ссылок.");
+            long size = new FileInfo(path).Length;
+            if (size == 0) throw LocalError($"Файл {id}.token пуст.");
+            if (size > 8192) throw LocalError($"Файл {id}.token превышает 8192 байта.");
+            var token = (await File.ReadAllTextAsync(path, ct)).Trim();
+            if (token.Length==0 || token.Any(char.IsWhiteSpace))
+                throw LocalError($"В {id}.token ожидается один ключ без пробелов.");
             return new(token, $"community:{id}", false);
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        catch (DirectoryNotFoundException)
         {
-            throw new VkFailure("API не может прочитать ключ. Проверьте владельца файла и SF_UID.");
+            throw LocalError("Контейнер API не видит каталог ключей secrets/vk.");
+        }
+        catch (FileNotFoundException e)
+        {
+            if (e.FileName == dir) throw LocalError("Контейнер API не видит каталог ключей secrets/vk.");
+            throw LocalError($"В контейнере API нет {id}.token. Сверьте ID сообщества и каталог установки.");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw LocalError($"У API нет доступа к {id}.token. Проверьте права каталога и владельца файла.");
+        }
+        catch (IOException)
+        {
+            throw LocalError($"Ошибка чтения {id}.token в контейнере API.");
         }
     }
 
