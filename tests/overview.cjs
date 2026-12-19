@@ -55,7 +55,7 @@ async function verify(browser) {
     }
     if (path === '/api/communities') return route.fulfill({json: [community]});
     if (path === '/api/communities/group') return route.fulfill({json: plan});
-    if (path === '/api/vk/status') return route.fulfill({json: {connected: true, kind: 'user'}});
+    if (path === '/api/vk/status') return route.fulfill({json: {connected: true, kind: 'oauth', appId:'789', userId:321, scope:'groups'}});
     if (path === '/api/vk/group/sync' && req.method() === 'POST') {
       vk.posts[0].likes++;
       vk.statsError = 'stats.get · ВК 1051';
@@ -180,9 +180,16 @@ async function verify(browser) {
   assert.equal(await field.inputValue(),'Мой текст');
   page.once('dialog',d=>d.accept());
   await apply.click();
+  await apply.waitFor({state:'hidden'});
+  await page.waitForFunction(()=>document.querySelector('textarea[name=body]')?.value==='Подготовленный текст');
   assert.equal(await field.inputValue(),'Подготовленный текст');
   assert.equal(generated.length,2);
   console.log('PASS: ChatGPT sign-in return, model choice, mobile preview, explicit draft sharing and replacement');
+  await page.setViewportSize({width:1200,height:860});
+  await page.locator('nav').getByText('ВКонтакте',{exact:true}).click();
+  await page.getByText('Как получить отчёты').click();
+  const message=await page.getByLabel('Текст обращения в поддержку ВК').inputValue();
+  assert(message.includes('№789') && message.includes('№12345') && message.includes('1051') && !message.includes('321'));
   assert.deepEqual(errors, []);
   console.log('PASS: overview metrics, selected date, sync, mobile layout, deletion guards, cancel and confirm');
 }

@@ -100,6 +100,7 @@
                 <span class="vk-logo"><sf-icon name="vk"/></span>
                 <div><h2>{{status.kind==='service'?'Сервисный ключ':status.kind==='user'?'Пользовательский токен':'VK ID'}}</h2>
                   <small>{{status.userId?'Аккаунт №'+status.userId:status.connected?'Ключ задан на сервере':'Подключение ВК'}}
+                    @if(status.appId){ · Приложение №{{status.appId}}}
                     @if(status.kind==='oauth' && status.connected){ · {{status.scope}}}
                   </small>
                 </div>
@@ -248,6 +249,12 @@
                     <details class="stats-help">
                       <summary>Как получить отчёты</summary>
                       <p>Для автоматической загрузки нужен пользовательский доступ к stats.get. Ключ публикации сообщества для этого не подходит.</p>
+                      @if(v.statsError.includes('1051') && !v.statsKey && vkStatus()?.appId){
+                        <p>Уточните у <a href="https://dev.vk.com/ru/support" target="_blank" rel="noopener noreferrer">поддержки ВК ↗</a>, доступен ли метод вашему приложению. Скопируйте обращение без ключей и паролей.</p>
+                        <label>Текст обращения в поддержку ВК
+                          <textarea readonly rows="6" #support [value]="statsQuestion(v.group.id)" (focus)="support.select()"></textarea>
+                        </label>
+                      }
                       <p>Если есть разрешённый ВК пользовательский токен с этим правом, сохраните его на сервере для этой группы и нажмите «Обновить».</p>
                       <code>bash ops/vk-key.sh --stats {{v.group.id}}</code>
                       <p>Также можно внести показатели вручную за выбранный день на «Обзоре».</p>

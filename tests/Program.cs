@@ -62,6 +62,7 @@ await Reject(()=>auth.Finish(db,client,"owner",callback with {State="wrong"},ct)
 await auth.Finish(db,client,"owner",callback,ct);
 await Reject(()=>auth.Finish(db,client,"owner",callback,ct));
 var before = (await db.VkGrants.SingleAsync()).Encrypted;
+Require(JsonSerializer.SerializeToElement(await auth.Status(db,ct)).GetProperty("appId").GetString()=="123");
 Require(!before.Contains("test-token") && !JsonSerializer.Serialize(await auth.Status(db,ct)).Contains("test-token"));
 Require((await service.List(ct)).Single().Id==12345);
 Require(handler.Refreshes==1 && before!=(await db.VkGrants.SingleAsync()).Encrypted);

@@ -11,7 +11,7 @@ class VkRequestError extends Error {
 }
 interface VkStatus {
   kind:'oauth'|'user'|'service'; connected:boolean; stored:boolean; userId:number|null;
-  scope:string; redirect:string|null; problem:string|null;
+  scope:string; redirect:string|null; problem:string|null; appId:string|null;
 }
 interface VkGroup {id:number; name:string; members:number|null; photo:string|null; description:string|null}
 interface VkDay {date:string; reach:number|null; visitors:number|null; subscribed:number|null; unsubscribed:number|null}
@@ -259,6 +259,12 @@ class Workspace {
   }
   private async getStatus(){
     this.vkStatus.set(await this.request<VkStatus>('vk/status'));
+  }
+  statsQuestion(groupId:number){
+    return 'Здравствуйте! В SocialForge использую веб-приложение VK ID №'+this.vkStatus()?.appId+
+      ' и вход через OAuth с PKCE. При запросе статистики сообщества №'+groupId+
+      ' метод stats.get вернул ошибку 1051. Доступен ли этот метод для моего приложения? '+
+      'Какие права, тип приложения и способ авторизации нужны для получения дневных отчётов?';
   }
   startVk(){
     if(this.body.trim()&&!confirm('При переходе в ВК несохранённый текст будет потерян. Продолжить?'))return;

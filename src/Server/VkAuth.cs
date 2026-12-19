@@ -90,6 +90,7 @@ public sealed class VkAuth(IConfiguration config)
         }
         return new {
             kind = Kind, problem, scope = tokens?.Scope ?? Scope, userId = tokens?.UserId,
+            appId = Kind == "oauth" && long.TryParse(App, out var number) && number > 0 ? number.ToString() : null,
             connected = problem == null && (Kind != "oauth" || tokens != null),
             stored = grant != null, redirect = Kind == "oauth" && problem == null ? Redirect : null
         };
