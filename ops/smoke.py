@@ -13,12 +13,12 @@ base = "http://127.0.0.1:8787"
 http = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
-def call(path, body=None, expected=200, client=True):
+def call(path, body=None, expected=200, client=True, method=None):
     headers = {"Content-Type": "application/json"}
     if client:
         headers["X-SocialForge"] = "1"
     req = urllib.request.Request(base + "/api/" + path,
-                                 None if body is None else json.dumps(body).encode(), headers)
+                                 None if body is None else json.dumps(body).encode(), headers, method=method)
     try:
         response = http.open(req, timeout=10)
     except HTTPError as exc:
@@ -102,6 +102,21 @@ for state in ["review", "approved"]:
 assert call("communities/" + other)["posts"] == []
 call("vk/" + key + "/posts/" + post["id"], {"action":"publish","vkId":12345}, 400)
 assert call(url)["posts"][0]["delivery"] == "none"
+# Exercise the authenticated DELETE route through Nginx at every editorial stage.
+for transitions in ([], ["review"], ["review", "approved"]):
+    disposable = call(url + "/posts", draft)
+    path = "/posts/" + disposable["id"]
+    for state in transitions:
+        disposable = call(url + path + "/state", {"state": state})
+    call(url + path, expected=403, client=False, method="DELETE")
+    call("communities/" + other + path, expected=404, method="DELETE")
+    call(url + path + "?delivery=queued", expected=409, method="DELETE")
+    if transitions:
+        call(url + path + "?state=draft&delivery=none", expected=409, method="DELETE")
+    call(url + path + "?state=" + disposable["state"] + "&delivery=none", expected=204, method="DELETE")
+    call(url + path, expected=404, method="DELETE")
+    assert [p["id"] for p in call(url)["posts"]] == [post["id"]]
+print("PASS: delete draft, review and approved posts, stale view, isolation and request header")
 job = call(url + "/checks", {}, 202)
 for _ in range(35):
     result = call(url)["checks"][0]
@@ -112,5 +127,6 @@ for _ in range(35):
 else:
     raise RuntimeError("The worker did not finish in time")
 call("logout", {}, 204)
+call(url + "/posts/" + post["id"], expected=401, method="DELETE")
 call("communities", expected=401)
 print("PASS: login, isolation, content states, schedule and worker")

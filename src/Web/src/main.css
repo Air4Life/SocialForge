@@ -115,6 +115,17 @@ article.item{display:grid;gap:12px;font-size:15px}
 .postbody p{white-space:pre-line}
 .postbody small{margin-top:4px;font-size:13px}
 .postbody button{font-size:15px;text-align:left}
+.remove{margin-left:auto;min-height:40px;padding:8px 12px;color:#b13435}
+.icon.remove{padding:0;color:var(--sub)}
+.dark .remove:not(.icon){color:#ff9997}
+.remove:hover,.remove:focus-visible{color:#ae2528;background:#ffefef}
+.delete-dialog{width:min(460px,94vw);max-height:90dvh;padding:0;border:1px solid var(--edge);border-radius:16px;background:var(--paper);color:var(--ink);box-shadow:0 12px 60px #0f273520}
+.delete-dialog::backdrop{background:#091c3070}
+.delete-dialog .inset{grid-template-columns:minmax(0,1fr)}
+.delete-dialog .wall-text{margin-top:5px;white-space:pre-line}
+.delete-dialog .actions{justify-content:flex-end}
+.delete-dialog .primary{background:#bd3536}
+.delete-dialog .primary:hover{background:#a12b2c}
 .postbody button:hover{color:var(--accent)}
 .badge{border-radius:18px;padding:5px 10px}
 .badge[data-state=review]{background:#f1e8ff;color:#7041a1}
@@ -196,6 +207,31 @@ a:hover{text-decoration:underline}
 .wall-summary dt,.wall-summary small{font-size:13px;color:var(--sub);font-weight:400}
 .wall-summary dd{margin:2px 0 0;font-size:21px;font-weight:650;font-variant-numeric:tabular-nums}
 @media(max-width:790px){.vk-stats{grid-row:1}}
+.vk-overview{margin-bottom:20px}
+.vk-overview .vk-logo{width:32px;height:32px;border-radius:9px}
+.vk-overview .vk-logo svg{width:22px;height:22px}
+.vk-overview .line.item{padding-block:10px}
+.vk-overview .vk-row{display:grid;align-items:center;gap:16px;grid-template-columns:minmax(175px,1.25fr) minmax(0,4fr)}
+.vk-row strong{font-size:15px}
+.vk-row select{width:auto;border-color:var(--edge);padding:5px 8px;font-size:14px;font-weight:600}
+.vk-row small{font-size:13px;margin-top:3px}
+.vk-row .wall-summary{grid-template-columns:repeat(4,minmax(0,1fr));margin:0;gap:0;align-self:stretch}
+.vk-row .wall-summary div{border-radius:0;background:none;padding:0 12px;border-left:1px solid var(--edge)}
+.vk-row dd{font-size:23px}
+.vk-overview .muted{padding-block:12px}
+@media(max-width:790px){
+  .vk-overview{margin-bottom:14px}
+  .vk-overview .vk-row{grid-template-columns:1fr;gap:12px}
+  .vk-row>div{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap}
+  .vk-row .wall-summary div:first-child{padding-left:0;border-left:0}
+}
+@media(max-width:570px){
+  .vk-row .wall-summary{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:10px}
+  .vk-row .wall-summary div:nth-child(odd){padding-left:0;border-left:0}
+  .vk-row dd{font-size:20px}
+  .vk-overview .line,.vk-overview .actions{gap:6px}
+  .vk-overview .vk-logo{display:none}
+}
 .vk-connect select{overflow:hidden;text-overflow:ellipsis}
 .vk-connect .inset,.vk-connect.inset{grid-template-columns:minmax(0,1fr)}
 .goal:has(.vk-count) .mountains{height:43%}

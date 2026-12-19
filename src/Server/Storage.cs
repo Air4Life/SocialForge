@@ -10,6 +10,18 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
     public DbSet<Post> Posts => Set<Post>();
     public DbSet<PlanCheck> Checks => Set<PlanCheck>();
 
+    public Task<int> DeleteUnpublished(Guid communityId, Guid postId, string? state, string? delivery, CancellationToken ct)
+    {
+        // The scheduler claims delivery by saving "sending" before it contacts wall.post.
+        // Test eligibility and remove the row (including its queue entry) in one statement.
+        var posts = Posts.Where(p => p.CommunityId == communityId && p.Id == postId && p.WallId == null
+            && (p.State == "draft" || p.State == "review" || p.State == "approved")
+            && (p.Delivery == "none" || p.Delivery == "failed" || p.Delivery == "queued"));
+        if (state != null) posts = posts.Where(p => p.State == state);
+        if (delivery != null) posts = posts.Where(p => p.Delivery == delivery);
+        return posts.ExecuteDeleteAsync(ct);
+    }
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.Entity<Community>().HasIndex(x => x.VkId).IsUnique();

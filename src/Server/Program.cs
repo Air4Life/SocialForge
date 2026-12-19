@@ -155,6 +155,13 @@ groups.MapPost("/posts", async (Guid id, CreatePost input, Store db, Cancellatio
     await db.SaveChangesAsync(ct);
     return Results.Ok(post);
 });
+groups.MapDelete("/posts/{postId:guid}", async (Guid id, Guid postId, string? state, string? delivery,
+    Store db, CancellationToken ct) =>
+{
+    if (await db.DeleteUnpublished(id, postId, state, delivery, ct) == 1) return Results.NoContent();
+    if (!await db.Posts.AnyAsync(p => p.CommunityId == id && p.Id == postId, ct)) return Results.NotFound();
+    return Results.Conflict();
+});
 groups.MapPost("/posts/{postId:guid}/state", async (Guid id, Guid postId, Transition input,
     Store db, CancellationToken ct) =>
 {

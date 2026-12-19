@@ -80,6 +80,18 @@
       </div>
       @if(error()){<p role="alert">{{error()}}</p>}
       @if(busy() && page()==='vk'){<p role="status" class="muted">Загрузка…</p>}
+      <ng-template #wallCounters>
+        <dl class="wall-summary">
+          @for(metric of wallSummary();track metric.key){
+            <div>
+              <dt>{{metric.label}}</dt>
+              <dd>{{number(metric.total)}}
+                @if(metric.count && metric.count<metric.size){<small>по {{metric.count}} из {{metric.size}}</small>}
+              </dd>
+            </div>
+          }
+        </dl>
+      </ng-template>
       @if(page()==='vk'){
         @if(vkStatus(); as status){
           <section class="panel vk-connect">
@@ -224,16 +236,7 @@
                     <h2>Сводка по записям</h2>
                     <small>Записей со стены · {{v.posts.length}}</small>
                     @if(v.wallUpdated){<small>{{v.wallError || p.community.vkError ? 'Сохранено' : 'Обновлено'}} {{v.wallUpdated | date:'dd.MM HH:mm'}}</small>}
-                    <dl class="wall-summary">
-                      @for(metric of wallSummary();track metric.key){
-                        <div>
-                          <dt>{{metric.label}}</dt>
-                          <dd>{{metric.total===null ? '—' : number(metric.total)}}
-                            @if(metric.count && metric.count<v.posts.length){<small>по {{metric.count}} из {{v.posts.length}}</small>}
-                          </dd>
-                        </div>
-                      }
-                    </dl>
+                    <ng-container [ngTemplateOutlet]="wallCounters"/>
                   </div>
                 }
                 <div class="item">
@@ -305,6 +308,54 @@
                 </button>
               }
             </div>
+            @if(p.community.vk; as v){
+              <section class="panel vk-overview">
+                <div class="item line">
+                  <div class="line start"><span class="vk-logo"><sf-icon name="vk"/></span><h2>Статистика ВК</h2></div>
+                  <div class="actions">
+                    <button class="icon" aria-label="Обновить статистику ВК" title="Обновить статистику ВК" [disabled]="busy()" (click)="vkAction('sync')"><sf-icon name="refresh"/></button>
+                    <button class="text" (click)="connectPage()">Подробнее</button>
+                  </div>
+                </div>
+                @if(v.posts.length){
+                  <div class="item vk-row">
+                    <div>
+                      <strong>Записей со стены · {{v.posts.length}}</strong>
+                      @if(v.wallUpdated){<small>{{v.wallError || p.community.vkError ? 'Сохранено' : 'Обновлено'}} {{v.wallUpdated | date:'dd.MM HH:mm'}}</small>}
+                    </div>
+                    <ng-container [ngTemplateOutlet]="wallCounters"/>
+                  </div>
+                } @else {
+                  <p class="item muted">{{v.wallError ? 'Не удалось загрузить записи со стены.' : 'На стене пока нет записей.'}}</p>
+                }
+                @if(report(); as day){
+                  <div class="item vk-row">
+                    <div>
+                      <select aria-label="День отчёта ВК" [ngModel]="day.date" (ngModelChange)="reportDate.set($event)">
+                        @for(option of v.days;track option.date){
+                          <option [value]="option.date">За {{option.date | date:'dd.MM.yyyy':'UTC'}}</option>
+                        }
+                      </select>
+                      @if(v.statsUpdated){<small>{{v.statsError || p.community.vkError ? 'Сохранено' : 'Обновлено'}} {{v.statsUpdated | date:'dd.MM HH:mm'}}</small>}
+                    </div>
+                    <dl class="wall-summary">
+                      <div><dt>Охват</dt><dd>{{number(day.reach)}}</dd></div>
+                      <div><dt>Посетители</dt><dd>{{number(day.visitors)}}</dd></div>
+                      <div><dt>Подписались</dt><dd>{{number(day.subscribed)}}</dd></div>
+                      <div><dt>Ушли</dt><dd>{{number(day.unsubscribed)}}</dd></div>
+                    </dl>
+                  </div>
+                } @else if(!v.statsError){
+                  <p class="item muted">ВК пока не вернул отчёты по дням.</p>
+                }
+                @if(p.community.vkError || v.wallError || v.statsError){
+                  <div class="item muted" role="status">
+                    {{p.community.vkError || (v.wallError && v.statsError) ? 'Данные ВК не обновились.' : v.statsError ? 'Отчёты по дням не обновились.' : 'Сводка по записям не обновилась.'}}
+                    <button class="text" (click)="connectPage()">Посмотреть причину</button>
+                  </div>
+                }
+              </section>
+            }
             <div class="split">
               <section class="panel inset chart">
                 <div class="line"><h2>План на неделю</h2><small>Постов · {{chart().total}}</small></div>
@@ -340,6 +391,22 @@
             </form>
           }
           @if(page()==='home'||page()==='plan'){
+            <dialog #deleteDialog class="delete-dialog" aria-labelledby="delete-title" (close)="deleting.set(null)">
+              <div class="inset">
+                <h2 id="delete-title">Удалить публикацию?</h2>
+                @if(deleting(); as target){
+                  <div>
+                    <small>{{p.community.name}} · {{target.plannedAt | date:'dd.MM.yyyy HH:mm'}}</small>
+                    <p class="wall-text">{{target.body}}</p>
+                  </div>
+                  <p class="muted">{{target.delivery==='queued' ? 'Отправка в ВК будет отменена. ' : ''}}Восстановить запись после удаления будет нельзя.</p>
+                }
+                <div class="actions">
+                  <button class="secondary" autofocus (click)="deleteDialog.close()">Отмена</button>
+                  <button class="primary" [disabled]="busy()" (click)="deletePost(deleteDialog)">Удалить</button>
+                </div>
+              </div>
+            </dialog>
             <div [class.split]="page()==='home'">
               <section class="panel">
                 <div class="line item">
@@ -362,6 +429,9 @@
                         <small>{{post.plannedAt | date:'dd.MM.yyyy · HH:mm'}}</small>
                       </div>
                       <span class="badge" [attr.data-state]="post.state">{{post.state==='draft'?'Черновик':states[post.state]}}</span>
+                      @if(page()==='home' && canDelete(post)){
+                        <button class="icon remove" [disabled]="busy()" aria-label="Удалить публикацию" title="Удалить публикацию" (click)="deleting.set(post); deleteDialog.showModal()"><sf-icon name="trash"/></button>
+                      }
                     </div>
                     @if(page()==='plan'){
                       @if(post.deliveryError){<p role="alert">{{post.deliveryError}}</p>}
@@ -383,6 +453,9 @@
                         }
                         @if(post.state!=='draft' && (post.delivery==='none'||post.delivery==='failed')){
                           <button class="secondary" [disabled]="busy()" (click)="change('posts/'+post.id+'/state',{state:'draft'})">В черновики</button>
+                        }
+                        @if(canDelete(post)){
+                          <button class="remove" [disabled]="busy()" (click)="deleting.set(post); deleteDialog.showModal()"><sf-icon name="trash"/>Удалить</button>
                         }
                       </div>
                     }

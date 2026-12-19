@@ -84,6 +84,37 @@ await service.Tick(ct);
 Require(handler.Sent==1 && post.Delivery=="published" && post.WallId==321);
 await Reject(()=>service.Deliver(c.Id,post.Id,new("publish",12345),ct));
 
+// A plan deletion races with claiming a queued job. Only one operation may succeed.
+Require(await db.DeleteUnpublished(c.Id,post.Id,null,null,ct)==0);
+var queued = new Post {CommunityId=c.Id, Body="test", State="approved", PlannedAt=DateTime.UtcNow.AddHours(1)};
+db.Add(queued);
+await db.SaveChangesAsync();
+await service.Deliver(c.Id,queued.Id,new("queue",12345),ct);
+queued.PlannedAt=DateTime.UtcNow.AddMinutes(-1);
+await db.SaveChangesAsync();
+await using (var other = new Store(new DbContextOptionsBuilder<Store>().UseNpgsql(cs.ConnectionString).Options))
+{
+    Require(await other.DeleteUnpublished(c.Id,queued.Id,"approved","none",ct)==0);
+    Require(await other.DeleteUnpublished(c.Id,queued.Id,"approved","queued",ct)==1);
+    queued.Delivery="sending";
+    try { await db.SaveChangesAsync(); throw new Exception("Claimed a deleted post"); }
+    catch (DbUpdateConcurrencyException) { db.Entry(queued).State=EntityState.Detached; }
+}
+await service.Tick(ct);
+Require(handler.Sent==1 && !await db.Posts.AnyAsync(p=>p.Id==queued.Id));
+var claimed = new Post {CommunityId=c.Id, Body="test", State="approved", Delivery="sending", PlannedAt=DateTime.UtcNow};
+db.Add(claimed);
+await db.SaveChangesAsync();
+Require(await db.DeleteUnpublished(c.Id,claimed.Id,null,null,ct)==0);
+claimed.Delivery="failed";
+claimed.WallId=321;
+await db.SaveChangesAsync();
+Require(await db.DeleteUnpublished(c.Id,claimed.Id,null,null,ct)==0);
+claimed.WallId=null;
+await db.SaveChangesAsync();
+Require(await db.DeleteUnpublished(c.Id,claimed.Id,"approved","failed",ct)==1);
+db.Entry(claimed).State=EntityState.Detached;
+
 var second = new Post {CommunityId=c.Id, Body="test", PlannedAt=DateTime.UtcNow.AddHours(1)};
 db.Add(second);
 await db.SaveChangesAsync();
@@ -93,6 +124,8 @@ await db.SaveChangesAsync();
 handler.Timeout=true;
 await service.Deliver(c.Id,second.Id,new("publish",12345),ct);
 Require(second.Delivery=="unknown" && handler.Sent==2);
+Require(await db.DeleteUnpublished(c.Id,second.Id,null,null,ct)==0);
+Console.WriteLine("PASS: atomic queue deletion, stale claim, sending, failed, unknown, published and wall ID guards");
 await Reject(()=>service.Deliver(c.Id,second.Id,new("publish",12345),ct));
 await service.Disconnect(c.Id,ct);
 handler.DenyList=true;

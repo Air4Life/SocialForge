@@ -1,7 +1,7 @@
 import {Component, computed, signal} from '@angular/core';
 import {bootstrapApplication} from '@angular/platform-browser';
 import {FormsModule} from '@angular/forms';
-import {DatePipe} from '@angular/common';
+import {DatePipe, NgTemplateOutlet} from '@angular/common';
 import {IconComponent} from './icons';
 
 class VkRequestError extends Error {
@@ -36,7 +36,7 @@ type Filter = 'all' | Post['state'];
 type Page = 'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
 
 @Component({
-  selector:'sf-root', imports:[FormsModule, DatePipe, IconComponent], templateUrl:'./main.html'
+  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent], templateUrl:'./main.html'
 })
 class Workspace {
   auth = signal(false);
@@ -60,6 +60,12 @@ class Workspace {
   filters:Filter[] = ['all','draft','review','approved'];
   filter = signal<Filter>('all');
   selectedDay = signal<number|null>(null);
+  deleting = signal<Post|null>(null);
+  reportDate = signal<string|null>(null);
+  report = computed(()=>{
+    const days=this.plan()?.community.vk?.days ?? [];
+    return days.find(day=>day.date===this.reportDate()) ?? days[0];
+  });
   vkStatus = signal<VkStatus|null>(null);
   managed = signal<VkGroup[]|null>(null);
   listRestricted = signal(false);
@@ -93,7 +99,7 @@ class Workspace {
         const value=post[key];
         if(value!=null){total+=value;count++}
       }
-      return {key,label:labels[key],total:count ? total : null,count};
+      return {key,label:labels[key],total:count ? total : null,count,size:posts.length};
     });
   });
   rows = computed(()=>{
@@ -134,7 +140,7 @@ class Workspace {
     },!callback);
     setInterval(()=>{
       const view=this.plan();
-      if(this.auth() && view && !this.busy() && !document.hidden){
+      if(this.auth() && view && !this.busy() && !this.deleting() && !document.hidden){
         this.now.set(Date.now());
         if(view.posts.some(p=>p.delivery==='sending'||(p.delivery==='queued' && Date.parse(p.plannedAt)<=Date.now())) ||
            (view.community.nextSync && Date.parse(view.community.nextSync)<=Date.now()) ||
@@ -156,11 +162,11 @@ class Workspace {
     this.go('plan');this.filter.set(filter);this.selectedDay.set(day);
   }
   period(hours:number){return hours===0?'Только вручную':hours===1?'Каждый час':'Интервал, ч · '+hours}
-  number(value:number){return value.toLocaleString('ru-RU')}
+  number(value:number|null){return value?.toLocaleString('ru-RU') ?? '—'}
 
-  private async request<T>(path:string, data?:unknown):Promise<T> {
-    const res=await fetch('/api/'+path,data===undefined?{}:{
-      method:'POST', headers:{'Content-Type':'application/json','X-SocialForge':'1'},
+  private async request<T>(path:string, data?:unknown, method:'GET'|'POST'|'DELETE'=data===undefined?'GET':'POST'):Promise<T> {
+    const res=await fetch('/api/'+path,method==='GET'?{}:{
+      method, headers:{'Content-Type':'application/json','X-SocialForge':'1'},
       body:JSON.stringify(data)
     });
     if(!res.ok){
@@ -188,6 +194,7 @@ class Workspace {
   }
   private clear(){
     this.vkStatus.set(null);this.managed.set(null);this.listRestricted.set(false);this.linkTarget='';this.publicId=null;
+    this.deleting.set(null);this.reportDate.set(null);
     this.plan.set(null);this.groups.set([]);this.auth.set(false);
     this.body='';this.when='';this.name='';this.vkId=null;this.showPassword=false;this.go('home');
   }
@@ -200,6 +207,8 @@ class Workspace {
   }
   private async read(id:string){
     const result=await this.request<Plan>('communities/'+id);
+    if(this.plan()?.community.id!==id || !result.community.vk?.days.some(day=>day.date===this.reportDate()))
+      this.reportDate.set(null);
     this.plan.set(result);
     this.groups.update(rows=>rows.map(g=>g.id===id?result.community:g));
     this.now.set(Date.now());
@@ -264,6 +273,7 @@ class Workspace {
     if(action==='mode' && c?.vkMode==='auto' && mode!=='auto' && !confirm('Отменить все отложенные отправки ВК этой группы?'))return;
     void this.run(async()=>{
       await this.request('vk/'+(action==='disconnect'?'':c?.id+'/')+action,{mode});
+      if(action==='sync' && c){await this.read(c.id);return}
       if(action==='disconnect'){this.managed.set(null);this.listRestricted.set(false)}
       this.linkTarget='';
       await this.load(c?.id);this.go('vk');
@@ -311,6 +321,27 @@ class Workspace {
     void this.run(async()=>{
       await this.request('communities/'+id+'/'+action,data);
       if(action==='posts'){this.body='';this.when='';this.showPlan('all')}
+      await this.read(id);
+    });
+  }
+  canDelete(post:Post){
+    return post.wallId==null && (post.delivery==='none'||post.delivery==='failed'||post.delivery==='queued');
+  }
+  deletePost(dialog:HTMLDialogElement){
+    const id=this.plan()?.community.id, post=this.deleting();
+    if(!id || !post || !this.canDelete(post) || this.busy())return;
+    dialog.close();
+    void this.run(async()=>{
+      const expected=new URLSearchParams({state:post.state,delivery:post.delivery});
+      try {
+        await this.request('communities/'+id+'/posts/'+post.id+'?'+expected,undefined,'DELETE');
+      } catch(e){
+        if(!(e instanceof Error) || (e.message!=='404' && e.message!=='409'))throw e;
+        await this.read(id);
+        this.error.set(e.message==='404' ? 'Запись уже удалена. План обновлён.' :
+          'Статус записи изменился. Удаление отменено. Проверьте обновлённый план.');
+        return;
+      }
       await this.read(id);
     });
   }
