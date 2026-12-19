@@ -1,0 +1,166 @@
+using System.Text.Json;
+
+public record VkGroup(long Id, string Name, string? Photo, long? Members, string? Description);
+public record WallEntry(long Id, string Text, DateTime Date, long? Views, long? Likes, long? Comments, long? Shares);
+public record VkDay(DateTime Date, long? Reach, long? Visitors, long? Subscribed, long? Unsubscribed);
+public record VkSnapshot(VkGroup Group, bool Managed, DateTime Updated, WallEntry[] Posts, VkDay[] Days,
+    string? WallError, string? StatsError, DateTime? WallUpdated, DateTime? StatsUpdated);
+
+internal static class JsonFields
+{
+    public static JsonElement Field(this JsonElement obj, string key) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(key, out var v) ? v : default;
+    public static string? Str(this JsonElement obj, string key) =>
+        obj.Field(key) is { ValueKind: JsonValueKind.String } prop ? prop.GetString() : null;
+    public static long? Num(this JsonElement obj, string key) =>
+        long.TryParse(obj.Field(key).ToString(), out var v) ? v : null;
+    public static DateTime Utc(this JsonElement obj, string key) =>
+        obj.Num(key) is > 0 and < 253402300800
+            ? DateTimeOffset.FromUnixTimeSeconds(obj.Num(key)!.Value).UtcDateTime
+            : throw new VkFailure("ВК вернул некорректную дату.");
+    public static JsonElement.ArrayEnumerator Items(this JsonElement obj) =>
+        obj.ValueKind == JsonValueKind.Array ? obj.EnumerateArray() : throw new VkFailure("ВК не вернул список.");
+}
+
+public sealed class VkClient(HttpClient http)
+{
+    private static async Task<JsonElement> Send(HttpClient client, string endpoint,
+        Dictionary<string,string> fields, CancellationToken ct)
+    {
+        try
+        {
+            using var body = new FormUrlEncodedContent(fields);
+            using var response = await client.PostAsync(endpoint, body, ct);
+            response.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct));
+            return doc.RootElement.Clone();
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or IOException)
+        {
+            throw new VkFailure("ВК не подтвердил запрос. Проверьте подключение к ВК.", true);
+        }
+    }
+
+    public async Task<VkTokens> Exchange(string app, string redirect, string device, string state,
+        Dictionary<string,string> fields, CancellationToken ct)
+    {
+        fields["client_id"]=app;
+        fields["redirect_uri"]=redirect;
+        fields["device_id"]=device;
+        fields["state"]=state;
+        var result = await Send(http,"https://id.vk.com/oauth2/auth",fields,ct);
+        if (result.Str("state") != state || string.IsNullOrWhiteSpace(result.Str("access_token")) ||
+            result.Num("user_id") is not > 0 || result.Num("expires_in") is not (> 0 and <= 315360000))
+            throw new VkFailure("VK ID не подтвердил вход. Проверьте приложение, права и адрес возврата.");
+        return new(result.Str("access_token")!, result.Str("refresh_token"), device,
+            result.Num("user_id")!.Value, DateTime.UtcNow.AddSeconds(result.Num("expires_in")!.Value),
+            result.Str("scope") ?? "");
+    }
+
+    // All calls in the single-owner API are serialized by VkAuth.Gate.
+    private static DateTime available;
+    private async Task<JsonElement> Call(VkAccess access, string method, Dictionary<string,string> fields, CancellationToken ct)
+    {
+        var delay = available - DateTime.UtcNow;
+        if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
+        available = DateTime.UtcNow.AddMilliseconds(360);
+        fields["v"]="5.199";
+        fields["access_token"]=access.Token;
+        var root = await Send(http, "https://api.vk.com/method/" + method, fields, ct);
+        if (root.Field("error").Num("error_code") is long code)
+        {
+            var text = code switch
+            {
+                5 or 27 or 28 => "Проверьте токен или повторите подключение.",
+                6 or 9 or 29 => "Лимит запросов. Повторите позже.",
+                7 or 15 or 20 or 200 or 214 or 1051 => "Доступ ограничен. Проверьте права приложения и роль в группе.",
+                100 => "Проверьте номер сообщества и параметры.",
+                _ => "ВК отклонил запрос."
+            };
+            throw new VkFailure($"{method} · ВК {code}. {text}", code is 1 or 10);
+        }
+        var result = root.Field("response");
+        if (result.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+            throw new VkFailure("Неожиданный ответ ВК.", true);
+        return result;
+    }
+
+    private static VkGroup Parse(JsonElement obj)
+    {
+        var id = obj.Num("id") ?? 0;
+        if (id <= 0 || string.IsNullOrWhiteSpace(obj.Str("name")) || obj.Str("deactivated") != null)
+            throw new VkFailure("Сообщество недоступно.");
+        var photo = obj.Str("photo_100") ?? obj.Str("photo_50");
+        if (!Uri.TryCreate(photo,UriKind.Absolute,out var uri) || uri.Scheme != "https" ||
+            !new[]{".userapi.com",".vk.com",".vk.ru",".vk-cdn.net"}.Any(s => uri.Host.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
+            photo = null;
+        return new(id,obj.Str("name")!,photo,obj.Num("members_count"),obj.Str("description"));
+    }
+
+    public async Task<List<VkGroup>> Managed(VkAccess access, CancellationToken ct)
+    {
+        if (access.ReadOnly) throw new VkFailure("Сервисный ключ доступен только для чтения по ID.");
+        var result = new List<VkGroup>();
+        for (int offset=0; offset<10000;)
+        {
+            var page = await Call(access,"groups.get",new()
+            {
+                ["extended"]="1", ["filter"]="editor", ["fields"]="members_count,photo_100",
+                ["count"]="200", ["offset"]=offset.ToString()
+            },ct);
+            var items = page.Field("items").Items().ToArray();
+            foreach (var item in items)
+                if (item.Str("deactivated") == null) result.Add(Parse(item));
+            offset += items.Length;
+            if (items.Length == 0 || offset >= (page.Num("count") ?? offset)) break;
+        }
+        return result;
+    }
+
+    public async Task<VkGroup> Profile(VkAccess access,long id,CancellationToken ct)
+    {
+        var response = await Call(access,"groups.getById",new()
+        {
+            ["group_ids"]=id.ToString(), ["fields"]="description,members_count,photo_100"
+        },ct);
+        var items = response.ValueKind == JsonValueKind.Array ? response : response.Field("groups");
+        return Parse(items.Items().FirstOrDefault(x => x.Num("id")==id));
+    }
+
+    public async Task<WallEntry[]> Wall(VkAccess access,long id,CancellationToken ct)
+    {
+        var data = await Call(access,"wall.get",new()
+        {
+            ["owner_id"]=(-id).ToString(), ["filter"]="owner", ["count"]="20"
+        },ct);
+        return data.Field("items").Items().Where(x=>x.Num("owner_id")==-id && x.Num("id")>0)
+            .Select(x=>new WallEntry(x.Num("id")!.Value,x.Str("text")??"",x.Utc("date"),
+                x.Field("views").Num("count"),x.Field("likes").Num("count"),
+                x.Field("comments").Num("count"),x.Field("reposts").Num("count"))).ToArray();
+    }
+
+    public async Task<VkDay[]> Stats(VkAccess access,long id,CancellationToken ct)
+    {
+        var data = await Call(access,"stats.get",new()
+        {
+            ["group_id"]=id.ToString(), ["interval"]="day", ["intervals_count"]="7",
+            ["stats_groups"]="reach,visitors,activity"
+        },ct);
+        return data.Items().Select(x=>new VkDay(x.Utc("period_from"), x.Field("reach").Num("reach"),
+            x.Field("visitors").Num("visitors"), x.Field("activity").Num("subscribed"),
+            x.Field("activity").Num("unsubscribed"))).OrderByDescending(x=>x.Date).Take(7).ToArray();
+    }
+
+    public async Task<long> Publish(VkAccess access, long id, Post post)
+    {
+        if (access.ReadOnly || id <= 0 || post.State != "approved" || post.Delivery != "sending")
+            throw new VkFailure("Отправка запрещена.");
+        var result = await Call(access,"wall.post",new()
+        {
+            ["owner_id"]=(-id).ToString(), ["from_group"]="1", ["message"]=post.Body,
+            ["guid"]=post.Id.ToString("N")
+        },CancellationToken.None);
+        return result.Num("post_id") is long postId && postId>0
+            ? postId : throw new VkFailure("ВК не вернул номер записи. Проверьте стену.",true);
+    }
+}

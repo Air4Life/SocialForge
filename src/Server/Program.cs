@@ -63,12 +63,23 @@ builder.Services.AddAuthentication("owner").AddCookie("owner", options =>
     };
 });
 builder.Services.AddAuthorization();
+builder.Services.AddSingleton<VkAuth>();
+builder.Services.AddScoped<VkService>();
+builder.Services.AddHostedService<VkScheduler>();
+builder.Services.AddHttpClient<VkClient>(client => {
+    client.Timeout = TimeSpan.FromSeconds(12);
+    client.MaxResponseContentBufferSize = 4_194_304;
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AllowAutoRedirect = false, UseCookies = false
+});
 
 var app = builder.Build();
 await using (var scope = app.Services.CreateAsyncScope())
 {
     var store = scope.ServiceProvider.GetRequiredService<Store>();
     await store.Database.EnsureCreatedAsync();
+    await VkSchema.Upgrade(store);
 }
 
 app.Use(async (http, next) =>
@@ -90,12 +101,13 @@ app.MapPost("/api/login", async (Login input, HttpContext ctx) =>
 {
     var given = SHA256.HashData(Encoding.UTF8.GetBytes(input.Password ?? ""));
     if (!CryptographicOperations.FixedTimeEquals(expected, given)) return Results.Unauthorized();
-    var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "owner")], "owner"));
+    var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "owner"), new Claim("sid", Guid.NewGuid().ToString("N"))], "owner"));
     await ctx.SignInAsync("owner", user);
     return Results.NoContent();
 });
 
 var api = app.MapGroup("/api").RequireAuthorization();
+api.MapVk();
 api.MapPost("/logout", async (HttpContext ctx) =>
 {
     await ctx.SignOutAsync("owner");
@@ -148,6 +160,9 @@ groups.MapPost("/posts/{postId:guid}/state", async (Guid id, Guid postId, Transi
 {
     var post = await db.Posts.SingleOrDefaultAsync(x => x.Id == postId && x.CommunityId == id, ct);
     if (post is null) return Results.NotFound();
+    if (post.Delivery is not ("none" or "failed")) return Results.Conflict();
+    post.Delivery = "none";
+    post.DeliveryError = null;
     if ((post.State, input.State) is not (("draft","review") or ("review","approved")
         or ("review","draft") or ("approved","draft"))) return Results.Conflict();
     if (input.State == "approved" && post.PlannedAt <= DateTime.UtcNow) return Results.Conflict();

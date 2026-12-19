@@ -175,3 +175,20 @@ article.item{display:grid;gap:12px;font-size:15px}
   .bars small{white-space:normal}
   .chart{padding-inline:10px}
 }
+a{color:var(--accent);font-weight:600;text-decoration:none;overflow-wrap:anywhere;font-size:14px}
+a:hover{text-decoration:underline}
+.vk-logo{display:grid;place-items:center;width:43px;height:43px;border-radius:13px;background:#0877f8;color:white}
+.vk-logo svg{width:28px;height:28px;fill:currentColor;stroke-width:.5}
+.vk-connect{margin-bottom:18px}
+.vk-connect .line>div{min-width:0;max-width:100%}
+.vk-connect .chip.active:disabled{opacity:1}
+.vk-connect details summary{cursor:pointer;color:var(--accent);font-weight:600;font-size:14px}
+.vk-connect details .actions{margin:12px 0}
+.vk-connect details input{width:235px}
+.vk-connect p,.wall-text{white-space:pre-line}
+.large{width:54px;height:54px}
+.vk-count{display:inline-flex;margin-left:10px;color:#075348;padding:4px 8px;background:#ffffff8c}
+.wall-text{display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.vk-connect select{overflow:hidden;text-overflow:ellipsis}
+.vk-connect .inset,.vk-connect.inset{grid-template-columns:minmax(0,1fr)}
+.goal:has(.vk-count) .mountains{height:43%}

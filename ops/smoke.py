@@ -69,15 +69,25 @@ else:
 print("PASS: stylesheet links, CSS, SVG and missing asset handling")
 
 call("communities", expected=401)
+call("vk/status", expected=401)
+call("vk/start", {}, expected=401)
+with http.open(base + "/vk/callback", timeout=10) as page:
+    assert b"<sf-root" in page.read()
 call("login", {"password": "no"}, 403, client=False)
 call("login", {"password": "no"}, 401)
 call("login", {"password": os.environ["OWNER_PASSWORD"]}, 204)
 assert call("communities") == []
+assert call("vk/status")["connected"] is False
+call("vk/start", {}, 403, client=False)
+call("vk/start", {}, 400)
+call("vk/groups", {}, 400)
 entry = {"name": "Demo", "vkId": 12345, "goal": 10000}
 key = call("communities", entry, 201)["id"]
 call("communities", entry, 409)
 other = call("communities", dict(entry, vkId=None), 201)["id"]
 url = "communities/" + key
+call("vk/" + key + "/mode", {"mode": "auto"}, 400)
+assert call(url)["community"]["vk"] is None
 call(url + "/schedule", {"hours": 3}, 400)
 assert call(url + "/schedule", {"hours": 1})["nextCheck"]
 assert call(url + "/schedule", {"hours": 0})["nextCheck"] is None
@@ -90,6 +100,8 @@ call(url + route, {"state": "approved"}, 409)
 for state in ["review", "approved"]:
     assert call(url + route, {"state": state})["state"] == state
 assert call("communities/" + other)["posts"] == []
+call("vk/" + key + "/posts/" + post["id"], {"action":"publish","vkId":12345}, 400)
+assert call(url)["posts"][0]["delivery"] == "none"
 job = call(url + "/checks", {}, 202)
 for _ in range(35):
     result = call(url)["checks"][0]

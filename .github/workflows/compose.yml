@@ -38,6 +38,15 @@ jobs:
           docker compose up -d --wait --wait-timeout 180
           docker compose exec -T api grep -qx persisted /data/media/probe
           test "$(docker compose exec -T db psql -U socialforge -d socialforge -Atc 'SELECT count(*) FROM "Posts"')" = 1
+      - name: Test VK and upgrade a populated database without network access to VK
+        run: |
+          set -euo pipefail
+          set -a
+          source .env
+          set +a
+          docker compose exec -T db createdb -U socialforge vk_test
+          git archive HEAD src/Server tests | docker build -t socialforge-vk-tests -f tests/Dockerfile -
+          docker run --rm --network socialforge_private -e DB_PASSWORD socialforge-vk-tests
       - name: Show diagnostics
         if: failure()
         run: docker compose logs --tail=80 db api worker web

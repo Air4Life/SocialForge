@@ -32,7 +32,7 @@ public sealed class PlanWorker(Store db) : IJob
         foreach (var run in queue)
         {
             var posts = db.Posts.Where(p => p.CommunityId == run.CommunityId);
-            run.Approved = await posts.CountAsync(p => p.State == "approved"
+            run.Approved = await posts.CountAsync(p => p.State == "approved" && p.Delivery != "published"
                 && p.PlannedAt >= now && p.PlannedAt < until, ct);
             run.Waiting = await posts.CountAsync(p => p.State == "review", ct);
             run.FinishedAt = DateTime.UtcNow;

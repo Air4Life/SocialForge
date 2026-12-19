@@ -1,6 +1,7 @@
 import {Component, Input} from '@angular/core';
 
 const icons: Record<string, string> = {
+  "vk": "M2 5h4c.3 4.5 2.5 8 4 8V5h4v4.8c1.6-.5 3.4-2.5 4-4.8h4c-.5 3-2.1 5.4-4.2 7 2.3 1.4 3.8 3.8 4.6 6.8h-4.2c-.6-2.2-2.1-4.4-4.2-4.7V19C6 19 2.5 13 2 5Z",
   "grid": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   "users": "M15 21v-2q0-5-6-5t-6 5v2 M12.5 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M16 4q6 3 0 6 M17 14q5 1 4 7",
   "cal": "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2 M3 10h18 M7 3v4 M17 3v4 M8 14h1m4 0h1m-6 3h1",

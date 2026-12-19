@@ -34,11 +34,18 @@ services:
   api:
     <<: *backend
     build: ./src/Server
+    networks: [private, edge]
     environment:
       <<: *db-env
       OWNER_PASSWORD: ${OWNER_PASSWORD:?Run bash ops/init.sh}
       SF_HTTPS: ${SF_HTTPS:-false}
       ASPNETCORE_HTTP_PORTS: 8080
+      VK_CLIENT_ID: ${VK_CLIENT_ID:-}
+      VK_REDIRECT_URI: ${VK_REDIRECT_URI:-}
+      VK_SCOPE: ${VK_SCOPE:-groups}
+      VK_TOKEN_KEY: ${VK_TOKEN_KEY:-}
+      VK_USER_TOKEN: ${VK_USER_TOKEN:-}
+      VK_SERVICE_TOKEN: ${VK_SERVICE_TOKEN:-}
     depends_on:
       db:
         condition: service_healthy

@@ -4,18 +4,32 @@ import {FormsModule} from '@angular/forms';
 import {DatePipe} from '@angular/common';
 import {IconComponent} from './icons';
 
+interface VkStatus {
+  kind:'oauth'|'user'|'service'; connected:boolean; stored:boolean; userId:number|null;
+  scope:string; redirect:string|null; problem:string|null;
+}
+interface VkGroup {id:number; name:string; members:number|null; photo:string|null; description:string|null}
+interface VkSnapshot {
+  group:VkGroup; managed:boolean; updated:string; wallError:string|null; statsError:string|null;
+  wallUpdated:string|null; statsUpdated:string|null;
+  posts:{id:number; text:string; date:string; views:number|null; likes:number|null; comments:number|null; shares:number|null}[];
+  days:{date:string; reach:number|null; visitors:number|null; subscribed:number|null; unsubscribed:number|null}[];
+}
+type VkMode = 'manual'|'sync'|'auto';
 interface Community {
+  vk:VkSnapshot|null; vkMode:VkMode; vkError:string|null; nextSync:string|null;
   id:string; name:string; vkId:number|null; goal:number;
   intervalHours:number; nextCheck:string|null;
 }
-interface Post {id:string; body:string; plannedAt:string; state:'draft'|'review'|'approved'}
+interface Post {id:string; body:string; plannedAt:string; state:'draft'|'review'|'approved';
+  delivery:'none'|'queued'|'sending'|'published'|'failed'|'unknown'; deliveryError:string|null; wallId:number|null}
 interface Check {
   id:string; createdAt:string; finishedAt:string|null; scheduled:boolean;
   approved:number|null; waiting:number|null;
 }
 interface Plan {community:Community; posts:Post[]; checks:Check[]}
 type Filter = 'all' | Post['state'];
-type Page = 'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create';
+type Page = 'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
 
 @Component({
   selector:'sf-root', imports:[FormsModule, DatePipe, IconComponent], templateUrl:'./main.html'
@@ -42,9 +56,16 @@ class Workspace {
   filters:Filter[] = ['all','draft','review','approved'];
   filter = signal<Filter>('all');
   selectedDay = signal<number|null>(null);
-  pageTitles = {home:'Обзор',groups:'Сообщества',plan:'Контент-план',checks:'Автоматизация',settings:'Настройки',editor:'Новая публикация',create:'Добавить сообщество'};
+  vkStatus = signal<VkStatus|null>(null);
+  managed = signal<VkGroup[]|null>(null);
+  linkTarget = '';
+  publicId:number|null = null;
+  modes:{key:VkMode;label:string}[] = [
+    {key:'manual',label:'Вручную'}, {key:'sync',label:'Синхронизация'}, {key:'auto',label:'По расписанию'}
+  ];
+  pageTitles = {vk:'ВКонтакте',home:'Обзор',groups:'Сообщества',plan:'Контент-план',checks:'Автоматизация',settings:'Настройки',editor:'Новая публикация',create:'Добавить сообщество'};
   nav: {id:Page; icon:string}[] = [
-    {id:'home',icon:'grid'}, {id:'groups',icon:'users'}, {id:'plan',icon:'cal'}, {id:'checks',icon:'sliders'}
+    {id:'home',icon:'grid'}, {id:'groups',icon:'users'}, {id:'plan',icon:'cal'}, {id:'checks',icon:'sliders'}, {id:'vk',icon:'vk'}
   ];
   now = signal(Date.now());
   today = computed(()=>this.midnight(this.now()));
@@ -60,7 +81,7 @@ class Workspace {
   });
   rows = computed(()=>{
     const list=this.plan()?.posts ?? [];
-    if(this.page()==='home') return list.filter(p=>Date.parse(p.plannedAt)>=this.now()).slice(0,4);
+    if(this.page()==='home') return list.filter(p=>p.delivery!=='published' && Date.parse(p.plannedAt)>=this.now()).slice(0,4);
     return list.filter(p=>(this.filter()==='all'||p.state===this.filter()) &&
       (this.selectedDay()===null||this.midnight(Date.parse(p.plannedAt))===this.selectedDay()));
   });
@@ -80,12 +101,27 @@ class Workspace {
   });
   constructor(){
     try{this.dark.set(localStorage.getItem('sf-theme')==='dark')}catch{}
-    void this.run(()=>this.load(),true);
+    const callback=window.location.pathname==='/vk/callback' ? new URLSearchParams(window.location.search) : null;
+    if(callback)window.history.replaceState(null,'','/');
+    void this.run(async()=>{
+      await this.load();
+      if(callback){
+        this.go('vk');
+        if(callback.has('error') || !callback.get('code')){
+          this.error.set('Вход отменён или отклонён ВК. Проверьте права и адрес возврата.');return;
+        }
+        await this.request('vk/callback',{code:callback.get('code'),deviceId:callback.get('device_id'),state:callback.get('state')});
+        await this.getStatus();
+        this.managed.set(await this.request<VkGroup[]>('vk/groups',{}));
+      }
+    },!callback);
     setInterval(()=>{
       const view=this.plan();
       if(this.auth() && view && !this.busy() && !document.hidden){
         this.now.set(Date.now());
-        if(view.checks.some(c=>!c.finishedAt) || (view.community.nextCheck &&
+        if(view.posts.some(p=>p.delivery==='sending'||(p.delivery==='queued' && Date.parse(p.plannedAt)<=Date.now())) ||
+           (view.community.nextSync && Date.parse(view.community.nextSync)<=Date.now()) ||
+           view.checks.some(c=>!c.finishedAt) || (view.community.nextCheck &&
           Date.parse(view.community.nextCheck)<=Date.now()))
           void this.run(()=>this.read(view.community.id));
       }
@@ -110,8 +146,14 @@ class Workspace {
       method:'POST', headers:{'Content-Type':'application/json','X-SocialForge':'1'},
       body:JSON.stringify(data)
     });
-    if(!res.ok)throw new Error(String(res.status));
-    return res.status===204?undefined as T:await res.json() as T;
+    if(!res.ok){
+      if(path.startsWith('vk/') && (res.status===400 || res.status===409)){
+        const failure=await res.json().catch(()=>null);
+        if(failure?.message)throw new Error('vk:'+failure.message);
+      }
+      throw new Error(String(res.status));
+    }
+    return res.headers.get('content-type')?.includes('application/json') ? await res.json() as T : undefined as T;
   }
   private async run(task:()=>Promise<void>, initial=false){
     if(this.busy())return;
@@ -122,12 +164,13 @@ class Workspace {
       if(code==='401'){
         this.clear();
         if(!initial)this.error.set('Проверьте пароль владельца или войдите заново.');
-      } else this.error.set(code==='409'?'Конфликт данных. Проверьте VK ID, дату и статус записи.':
+      } else this.error.set(code.startsWith('vk:')?code.slice(3):code==='409'?'Конфликт данных. Проверьте VK ID, дату и статус записи.':
         code==='400'?'Проверьте заполнение полей и время публикации.':
         code==='429'?'Слишком много попыток входа. Повторите позже.':'Сервис недоступен. Повторите попытку.');
     } finally { this.busy.set(false); this.loading.set(false); }
   }
   private clear(){
+    this.vkStatus.set(null);this.managed.set(null);this.linkTarget='';this.publicId=null;
     this.plan.set(null);this.groups.set([]);this.auth.set(false);
     this.body='';this.when='';this.name='';this.vkId=null;this.showPassword=false;this.go('home');
   }
@@ -136,12 +179,68 @@ class Workspace {
     this.auth.set(true); this.groups.set(groups);
     if(groups.length)await this.read(id||groups[0].id);
     else this.go('create');
+    await this.getStatus();
   }
   private async read(id:string){
     const result=await this.request<Plan>('communities/'+id);
     this.plan.set(result);
     this.groups.update(rows=>rows.map(g=>g.id===id?result.community:g));
     this.now.set(Date.now());
+  }
+  private async getStatus(){
+    this.vkStatus.set(await this.request<VkStatus>('vk/status'));
+  }
+  startVk(){
+    if(this.body.trim()&&!confirm('При переходе в ВК несохранённый текст будет потерян. Продолжить?'))return;
+    void this.run(async()=>{
+      const redirect=this.vkStatus()?.redirect;
+      if(!redirect || new URL(redirect).origin!==window.location.origin){
+        this.error.set('Откройте SocialForge на том же домене и порту, что и адрес возврата.');return;
+      }
+      const {url}=await this.request<{url:string}>('vk/start',{});
+      window.location.assign(url);
+    });
+  }
+  listVk(){
+    this.managed.set(null);
+    void this.run(async()=>this.managed.set(await this.request<VkGroup[]>('vk/groups',{})));
+  }
+  connectPage(target=''){
+    this.linkTarget=target;
+    this.publicId=this.groups().find(g=>g.id===target)?.vkId??null;
+    this.go('vk');
+  }
+  link(vkId:number|null,managed:boolean){
+    if(!vkId || this.body.trim()&&!confirm('При открытии группы несохранённый текст будет потерян. Продолжить?'))return;
+    const target=this.groups().find(c=>this.linkTarget?c.id===this.linkTarget:c.vkId===vkId);
+    if(!confirm('Подключить ВК №'+vkId+(target?' к карточке «'+target.name+'»':' как новое сообщество')+'? Публикации не запускаются.'))return;
+    void this.run(async()=>{
+      const item=await this.request<{id:string}>('vk/link',{vkId,managed,communityId:target?.id??null});
+      this.linkTarget='';this.publicId=null;this.body='';this.when='';
+      await this.load(item.id);this.go('vk');
+    });
+  }
+  vkAction(action:'sync'|'mode'|'unlink'|'disconnect',mode?:VkMode){
+    const c=this.plan()?.community;
+    if(action==='disconnect'&&!confirm('Удалить сохранённый доступ VK ID, отвязать все группы и снять публикации с очереди? Локальный план сохранится.'))return;
+    if(action==='unlink'&&!confirm('Отвязать группу и отменить очередь ВК? Номер группы и локальные записи сохранятся.'))return;
+    if(action==='mode' && c?.vkMode==='auto' && mode!=='auto' && !confirm('Отменить все отложенные отправки ВК этой группы?'))return;
+    void this.run(async()=>{
+      await this.request('vk/'+(action==='disconnect'?'':c?.id+'/')+action,{mode});
+      if(action==='disconnect')this.managed.set(null);
+      this.linkTarget='';
+      await this.load(c?.id);this.go('vk');
+    });
+  }
+  send(post:Post,action:'publish'|'queue'|'cancel'){
+    const c=this.plan()?.community;
+    if(!c?.vk || !c.vkId)return;
+    const question=action==='cancel'?'Отменить отправку':action==='publish'?'Опубликовать сейчас':'Опубликовать '+new Date(post.plannedAt).toLocaleString('ru-RU');
+    if(!confirm(question+' в «'+c.vk.group.name+'» (vk.com/club'+c.vkId+')?\n\n'+post.body))return;
+    void this.run(async()=>{
+      await this.request('vk/'+c.id+'/posts/'+post.id,{action,vkId:c.vkId});
+      await this.read(c.id);
+    });
   }
   login(){
     const password=this.password;this.password='';

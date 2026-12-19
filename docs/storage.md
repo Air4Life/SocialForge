@@ -53,4 +53,14 @@ echo "Restored database: $target"
 1. Скопируйте репозиторий той же версии, .env, дамп и медиа. Проверьте MEDIA_DIR, SF_UID, SF_GID и права на .env (600).
 2. На новом сервере убедитесь, что тома socialforge_pgdata ещё нет и нет другого экземпляра. Выполните `docker volume create socialforge_pgdata` и `docker compose up -d --wait db`. До восстановления не запускайте API или Worker.
 3. Импортируйте дамп в пустую базу командой `docker compose exec -T db pg_restore -U socialforge --exit-on-error --no-owner -d socialforge < backups/REPLACE_WITH_FILENAME.dump`.
-4. Выполните `bash ops/start.sh` и проверьте число групп, публикации и ближайшие запуски. Сохраните исходные копии до завершения проверки.
+4. Если дамп содержит подключение ВК, до запуска API проверьте ключ VK_TOKEN_KEY в .env и сбросьте восстановленную очередь. Некоторые посты могли уже уйти после снятия копии. Для схемы v2 выполните
+
+```bash
+docker compose exec -T db psql -U socialforge -d socialforge -v ON_ERROR_STOP=1 <<'SQL'
+UPDATE "Posts" SET "Delivery"='unknown', "DeliveryError"='Восстановлено из копии. Сверьте со стеной ВК.'
+WHERE "Delivery" IN ('queued','sending');
+UPDATE "Communities" SET "VkMode"='manual', "NextSync"=NULL;
+SQL
+```
+
+5. Выполните `bash ops/start.sh` и проверьте число групп, публикации и ближайшие запуски. Сохраните исходные копии до завершения проверки.

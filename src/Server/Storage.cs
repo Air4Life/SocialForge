@@ -1,8 +1,12 @@
 using Microsoft.EntityFrameworkCore;
+using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
 {
     public DbSet<Community> Communities => Set<Community>();
+    public DbSet<VkGrant> VkGrants => Set<VkGrant>();
     public DbSet<Post> Posts => Set<Post>();
     public DbSet<PlanCheck> Checks => Set<PlanCheck>();
 
@@ -12,6 +16,8 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
         b.Entity<Community>().HasIndex(x => x.NextCheck);
         b.Entity<Post>().HasOne<Community>().WithMany().HasForeignKey(x => x.CommunityId);
         b.Entity<Post>().HasIndex(x => new { x.CommunityId, x.PlannedAt });
+        b.Entity<VkGrant>().Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<Post>().Property(x => x.Delivery).IsConcurrencyToken();
         b.Entity<Post>().Property(x => x.State).IsConcurrencyToken();
         b.Entity<PlanCheck>().HasOne<Community>().WithMany().HasForeignKey(x => x.CommunityId);
         b.Entity<PlanCheck>().HasIndex(x => new {x.CommunityId, x.CreatedAt});
@@ -27,6 +33,16 @@ public sealed class Community
     public int Goal { get; set; } = 10000;
     public int IntervalHours { get; set; }
     public DateTime? NextCheck { get; set; }
+    [JsonIgnore] public string? VkBinding { get; set; }
+    [JsonIgnore] public string? VkData { get; set; }
+    [NotMapped] public VkSnapshot? Vk
+    {
+        get => VkData is null ? null : JsonSerializer.Deserialize<VkSnapshot>(VkData);
+        set => VkData = value is null ? null : JsonSerializer.Serialize(value);
+    }
+    public string VkMode { get; set; } = "manual";
+    public DateTime? NextSync { get; set; }
+    public string? VkError { get; set; }
 }
 
 public sealed class Post
@@ -36,6 +52,9 @@ public sealed class Post
     public required string Body { get; set; }
     public DateTime PlannedAt { get; set; }
     public string State { get; set; } = "draft";
+    public string Delivery { get; set; } = "none";
+    public long? WallId { get; set; }
+    public string? DeliveryError { get; set; }
 }
 
 public sealed class PlanCheck
