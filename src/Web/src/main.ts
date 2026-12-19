@@ -4,13 +4,17 @@ import {FormsModule} from '@angular/forms';
 import {DatePipe} from '@angular/common';
 import {IconComponent} from './icons';
 
+class VkRequestError extends Error {
+  readonly vkCode:number|null;
+  constructor(message:string, vkCode:number|null) { super(message);this.vkCode=vkCode; }
+}
 interface VkStatus {
   kind:'oauth'|'user'|'service'; connected:boolean; stored:boolean; userId:number|null;
   scope:string; redirect:string|null; problem:string|null;
 }
 interface VkGroup {id:number; name:string; members:number|null; photo:string|null; description:string|null}
 interface VkSnapshot {
-  group:VkGroup; managed:boolean; updated:string; wallError:string|null; statsError:string|null;
+  group:VkGroup; managed:boolean; groupKey:boolean; updated:string; wallError:string|null; statsError:string|null;
   wallUpdated:string|null; statsUpdated:string|null;
   posts:{id:number; text:string; date:string; views:number|null; likes:number|null; comments:number|null; shares:number|null}[];
   days:{date:string; reach:number|null; visitors:number|null; subscribed:number|null; unsubscribed:number|null}[];
@@ -58,6 +62,7 @@ class Workspace {
   selectedDay = signal<number|null>(null);
   vkStatus = signal<VkStatus|null>(null);
   managed = signal<VkGroup[]|null>(null);
+  listRestricted = signal(false);
   linkTarget = '';
   publicId:number|null = null;
   modes:{key:VkMode;label:string}[] = [
@@ -112,7 +117,7 @@ class Workspace {
         }
         await this.request('vk/callback',{code:callback.get('code'),deviceId:callback.get('device_id'),state:callback.get('state')});
         await this.getStatus();
-        this.managed.set(await this.request<VkGroup[]>('vk/groups',{}));
+        await this.fetchGroups();
       }
     },!callback);
     setInterval(()=>{
@@ -149,7 +154,7 @@ class Workspace {
     if(!res.ok){
       if(path.startsWith('vk/') && (res.status===400 || res.status===409)){
         const failure=await res.json().catch(()=>null);
-        if(failure?.message)throw new Error('vk:'+failure.message);
+        if(failure?.message)throw new VkRequestError(failure.message,failure.vkCode);
       }
       throw new Error(String(res.status));
     }
@@ -164,13 +169,13 @@ class Workspace {
       if(code==='401'){
         this.clear();
         if(!initial)this.error.set('Проверьте пароль владельца или войдите заново.');
-      } else this.error.set(code.startsWith('vk:')?code.slice(3):code==='409'?'Конфликт данных. Проверьте VK ID, дату и статус записи.':
+      } else this.error.set(e instanceof VkRequestError?e.message:code==='409'?'Конфликт данных. Проверьте VK ID, дату и статус записи.':
         code==='400'?'Проверьте заполнение полей и время публикации.':
         code==='429'?'Слишком много попыток входа. Повторите позже.':'Сервис недоступен. Повторите попытку.');
     } finally { this.busy.set(false); this.loading.set(false); }
   }
   private clear(){
-    this.vkStatus.set(null);this.managed.set(null);this.linkTarget='';this.publicId=null;
+    this.vkStatus.set(null);this.managed.set(null);this.listRestricted.set(false);this.linkTarget='';this.publicId=null;
     this.plan.set(null);this.groups.set([]);this.auth.set(false);
     this.body='';this.when='';this.name='';this.vkId=null;this.showPassword=false;this.go('home');
   }
@@ -201,9 +206,29 @@ class Workspace {
       window.location.assign(url);
     });
   }
-  listVk(){
+  private async fetchGroups(){
     this.managed.set(null);
-    void this.run(async()=>this.managed.set(await this.request<VkGroup[]>('vk/groups',{})));
+    this.listRestricted.set(false);
+    try{
+      this.managed.set(await this.request<VkGroup[]>('vk/groups',{}));
+    }catch(e){
+      if(!(e instanceof VkRequestError) || e.vkCode!==1051)throw e;
+      this.listRestricted.set(true);
+    }
+  }
+  listVk(){
+    void this.run(()=>this.fetchGroups());
+  }
+  setGroupKey(enabled:boolean){
+    const c=this.plan()?.community;
+    if(!c?.vk || !c.vkId)return;
+    if(!confirm(enabled
+      ? 'Проверить ключ группы №'+c.vkId+' и разрешить отправку с подтверждением? Публикаций сейчас не будет.'
+      : 'Отключить отправку ключом группы и отменить её очередь? Файл останется на сервере.'))return;
+    void this.run(async()=>{
+      await this.request('vk/'+c.id+'/key',{vkId:c.vkId,enabled});
+      await this.read(c.id);
+    });
   }
   connectPage(target=''){
     this.linkTarget=target;
@@ -227,7 +252,7 @@ class Workspace {
     if(action==='mode' && c?.vkMode==='auto' && mode!=='auto' && !confirm('Отменить все отложенные отправки ВК этой группы?'))return;
     void this.run(async()=>{
       await this.request('vk/'+(action==='disconnect'?'':c?.id+'/')+action,{mode});
-      if(action==='disconnect')this.managed.set(null);
+      if(action==='disconnect'){this.managed.set(null);this.listRestricted.set(false)}
       this.linkTarget='';
       await this.load(c?.id);this.go('vk');
     });

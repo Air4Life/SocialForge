@@ -4,7 +4,7 @@ public record VkGroup(long Id, string Name, string? Photo, long? Members, string
 public record WallEntry(long Id, string Text, DateTime Date, long? Views, long? Likes, long? Comments, long? Shares);
 public record VkDay(DateTime Date, long? Reach, long? Visitors, long? Subscribed, long? Unsubscribed);
 public record VkSnapshot(VkGroup Group, bool Managed, DateTime Updated, WallEntry[] Posts, VkDay[] Days,
-    string? WallError, string? StatsError, DateTime? WallUpdated, DateTime? StatsUpdated);
+    string? WallError, string? StatsError, DateTime? WallUpdated, DateTime? StatsUpdated, bool GroupKey = false);
 
 internal static class JsonFields
 {
@@ -73,11 +73,13 @@ public sealed class VkClient(HttpClient http)
             {
                 5 or 27 or 28 => "Проверьте токен или повторите подключение.",
                 6 or 9 or 29 => "Лимит запросов. Повторите позже.",
-                7 or 15 or 20 or 200 or 214 or 1051 => "Доступ ограничен. Проверьте права приложения и роль в группе.",
+                1051 when method=="groups.get" => "Список групп недоступен для этого типа профиля. Добавьте группу по числовому ID.",
+                1051 => "Метод недоступен для этого типа профиля.",
+                7 or 15 or 20 or 200 or 214 => "Доступ ограничен. Проверьте права приложения и роль в группе.",
                 100 => "Проверьте номер сообщества и параметры.",
                 _ => "ВК отклонил запрос."
             };
-            throw new VkFailure($"{method} · ВК {code}. {text}", code is 1 or 10);
+            throw new VkFailure($"{method} · ВК {code}. {text}", code is 1 or 10, code);
         }
         var result = root.Field("response");
         if (result.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
@@ -125,6 +127,20 @@ public sealed class VkClient(HttpClient http)
         },ct);
         var items = response.ValueKind == JsonValueKind.Array ? response : response.Field("groups");
         return Parse(items.Items().FirstOrDefault(x => x.Num("id")==id));
+    }
+
+    public async Task VerifyGroupKey(VkAccess key, long id, CancellationToken ct)
+    {
+        // Only the group token may supply its own identity. Never pass an ID here:
+        // a lookup by an explicit ID could return an unrelated public group.
+        var grants = await Call(key,"groups.getTokenPermissions",new(),ct);
+        if (grants.Field("permissions").ValueKind != JsonValueKind.Array ||
+            !grants.Field("permissions").Items().Any(p => p.Str("name")=="wall" || p.ToString()=="wall"))
+            throw new VkFailure("ВК не подтвердил право «Стена» для ключа сообщества.");
+        var data = await Call(key,"groups.getById",new(),ct);
+        var groups = data.ValueKind == JsonValueKind.Array ? data : data.Field("groups");
+        if (groups.ValueKind != JsonValueKind.Array || groups.GetArrayLength()!=1 || groups[0].Num("id")!=id)
+            throw new VkFailure("ВК не подтвердил совпадение ключа и ID группы. Отправка запрещена.");
     }
 
     public async Task<WallEntry[]> Wall(VkAccess access,long id,CancellationToken ct)

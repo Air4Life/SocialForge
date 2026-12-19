@@ -4,9 +4,10 @@ using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 
-public sealed class VkFailure(string message, bool uncertain = false) : Exception(message)
+public sealed class VkFailure(string message, bool uncertain = false, long? vkCode = null) : Exception(message)
 {
     public bool Uncertain { get; } = uncertain;
+    public long? VkCode { get; } = vkCode;
 }
 
 public record VkCallback(string State, string Code, string DeviceId);
@@ -147,6 +148,25 @@ public sealed class VkAuth(IConfiguration config)
             await db.SaveChangesAsync(CancellationToken.None);
         }
         return new(tokens.Access, $"vkid:{App}:{tokens.UserId}", false);
+    }
+
+    public async Task<VkAccess> GroupKey(long id, CancellationToken ct)
+    {
+        if (id <= 0 || Kind == "service") throw new VkFailure("Для отправки подключите аккаунт ВК.");
+        var dir = config["VK_GROUP_KEY_DIR"] ?? "/run/socialforge/vk";
+        var file = new FileInfo(Path.Combine(dir, $"{id}.token"));
+        try
+        {
+            if (!file.Exists || file.LinkTarget != null || file.Length is < 1 or > 8192)
+                throw new VkFailure($"Ключ недоступен. На сервере выполните bash ops/vk-key.sh {id}");
+            var token = (await File.ReadAllTextAsync(file.FullName, ct)).Trim();
+            if (token.Length==0 || token.Any(char.IsWhiteSpace)) throw new VkFailure("Проверьте формат ключа сообщества.");
+            return new(token, $"community:{id}", false);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            throw new VkFailure("API не может прочитать ключ. Проверьте владельца файла и SF_UID.");
+        }
     }
 
     public void Cancel() => pending = null;

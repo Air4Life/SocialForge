@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
+mkdir -p secrets/vk
 # Add the independent encryption key once when upgrading from the local-only release.
 ensure_vk_key() {
     if ! grep -q '^VK_TOKEN_KEY=' .env; then

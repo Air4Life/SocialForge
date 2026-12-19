@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 public record VkLink(long VkId, Guid? CommunityId, bool Managed);
 public record VkMode(string Mode);
+public record VkKeyChoice(long VkId, bool Enabled);
 public record VkSend(string Action, long VkId);
 
 public sealed class VkService(Store db, VkAuth auth, VkClient client)
@@ -24,6 +25,31 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
     {
         if (!(await client.Managed(access,ct)).Any(x=>x.Id==vkId))
             throw new VkFailure("Группа отсутствует в списке управляемых сообществ.");
+    }
+
+    private async Task<VkAccess> VerifiedKey(long id,CancellationToken ct)
+    {
+        var key=await auth.GroupKey(id,ct);
+        await client.VerifyGroupKey(key,id,ct);
+        return key;
+    }
+
+    public async Task SetGroupKey(Guid id,VkKeyChoice choice,CancellationToken ct)
+    {
+        var c=await Find(id,ct);
+        if (c.Vk is not { Managed:false } snapshot || c.VkId!=choice.VkId || snapshot.Group.Id!=choice.VkId)
+            throw new VkFailure("Проверьте ID и подключение группы для чтения.");
+        if (choice.Enabled)
+        {
+            var access=await Bound(c,ct);
+            if (access.ReadOnly) throw new VkFailure("Сервисное подключение доступно только для чтения.");
+            await VerifiedKey(choice.VkId,ct);
+        }
+        await Unschedule(id,ct);
+        c.VkMode="manual";
+        c.NextSync=null;
+        c.Vk=snapshot with { GroupKey=choice.Enabled };
+        await db.SaveChangesAsync(ct);
     }
 
     public async Task<Guid> Link(VkLink input, CancellationToken ct)
@@ -68,7 +94,7 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
             catch (VkFailure e) { statsError=e.Message; }
         }
         else statsError = "Для статистики подключите группу из списка управляемых.";
-        return new(profile,managed,DateTime.UtcNow,posts,days,wallError,statsError,wallUpdated,statsUpdated);
+        return new(profile,managed,DateTime.UtcNow,posts,days,wallError,statsError,wallUpdated,statsUpdated,old?.GroupKey ?? false);
     }
 
     public async Task Sync(Guid id,CancellationToken ct)
@@ -99,7 +125,7 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
         if (input.Mode != "manual")
         {
             var access = await Bound(c,ct);
-            if (input.Mode=="auto" && (!c.Vk.Managed || access.ReadOnly))
+            if (input.Mode=="auto" && (!(c.Vk.Managed || c.Vk.GroupKey) || access.ReadOnly))
                 throw new VkFailure("Только для управляемых сообществ.");
         }
         if (input.Mode != "auto") await Unschedule(id,ct);
@@ -135,7 +161,7 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
     {
         var c=await Find(id,ct);
         var post=await db.Posts.SingleOrDefaultAsync(p=>p.Id==postId && p.CommunityId==id,ct);
-        if (post == null || post.State!="approved" || request.VkId!=c.VkId || c.Vk?.Managed!=true)
+        if (post == null || post.State!="approved" || request.VkId!=c.VkId || c.Vk is not ({ Managed:true } or { GroupKey:true }))
             throw new VkFailure("Проверьте группу и одобрение записи.");
         if (request.Action=="cancel" && post.Delivery=="queued")
         {
@@ -161,7 +187,12 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
             if (scheduled && post.PlannedAt < DateTime.UtcNow.AddMinutes(-15))
                 throw new VkFailure("Пропущено время отправки. Опубликуйте вручную.");
             access=await Bound(c,ct);
-            await RequireEditor(access,request.VkId,ct);
+            if (c.Vk!.GroupKey)
+            {
+                if (access.ReadOnly) throw new VkFailure("Включён режим чтения.");
+                access=await VerifiedKey(request.VkId,ct);
+            }
+            else await RequireEditor(access,request.VkId,ct);
         }
         catch (VkFailure ex)
         {

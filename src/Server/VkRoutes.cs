@@ -11,7 +11,7 @@ public static class VkRoutes
             var auth = http.RequestServices.GetRequiredService<VkAuth>();
             await auth.Gate.WaitAsync(http.RequestAborted);
             try { return await next(context); }
-            catch (VkFailure e) { return Results.BadRequest(new { message = e.Message }); }
+            catch (VkFailure e) { return Results.BadRequest(new { message = e.Message, vkCode = e.VkCode }); }
             catch (DbUpdateException) { return Results.Conflict(new {message="Конфликт записи. Обновите данные."}); }
             finally { auth.Gate.Release(); }
         });
@@ -27,6 +27,7 @@ public static class VkRoutes
         vk.MapPost("/groups",(VkService service,CancellationToken ct)=>service.List(ct));
         vk.MapPost("/link",async (VkLink input,VkService service,CancellationToken ct)=>
             Results.Ok(new { id=await service.Link(input,ct) }));
+        vk.MapPost("/{id:guid}/key",(Guid id,VkKeyChoice input,VkService service,CancellationToken ct)=>service.SetGroupKey(id,input,ct));
         vk.MapPost("/{id:guid}/sync",(Guid id,VkService service,CancellationToken ct)=>service.Sync(id,ct));
         vk.MapPost("/{id:guid}/mode",(Guid id,VkMode input,VkService service,CancellationToken ct)=>service.Mode(id,input,ct));
         vk.MapPost("/{id:guid}/unlink",(Guid id,VkService service,CancellationToken ct)=>service.Disconnect(id,ct));

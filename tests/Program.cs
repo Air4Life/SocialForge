@@ -94,21 +94,60 @@ handler.Timeout=true;
 await service.Deliver(c.Id,second.Id,new("publish",12345),ct);
 Require(second.Delivery=="unknown" && handler.Sent==2);
 await Reject(()=>service.Deliver(c.Id,second.Id,new("publish",12345),ct));
+await service.Disconnect(c.Id,ct);
+handler.DenyList=true;
+handler.Timeout=false;
+try { await service.List(ct); throw new Exception("Expected 1051"); }
+catch (VkFailure e) when (e.VkCode==1051 && !e.Message.Contains("test-token")) {}
+await Reject(()=>service.Link(new(12345,c.Id,true),ct));
+await service.Link(new(12345,c.Id,false),ct);
+Require(c.Vk?.Managed==false && !c.Vk.GroupKey && c.Vk.Group.Members==500 && await db.VkGrants.AnyAsync());
+var dir=Directory.CreateTempSubdirectory();
+try
+{
+    config["VK_GROUP_KEY_DIR"]=dir.FullName;
+    var file=Path.Combine(dir.FullName,"12345.token");
+    await Reject(()=>service.SetGroupKey(c.Id,new(12345,true),ct));
+    await File.WriteAllTextAsync(file,"fake-group-key");
+    handler.KeyId=999;
+    await Reject(()=>service.SetGroupKey(c.Id,new(12345,true),ct));
+    handler.KeyId=12345;
+    handler.NoWall=true;
+    await Reject(()=>service.SetGroupKey(c.Id,new(12345,true),ct));
+    handler.NoWall=false;
+    await service.SetGroupKey(c.Id,new(12345,true),ct);
+    await service.Sync(c.Id,ct);
+    Require(c.Vk!.GroupKey && !JsonSerializer.Serialize(c).Contains("fake-group-key") && handler.Sent==2);
+    var manual=new Post {CommunityId=c.Id, Body="test", State="approved", PlannedAt=DateTime.UtcNow.AddHours(2)};
+    db.Add(manual);
+    await db.SaveChangesAsync();
+    handler.KeyId=999;
+    await service.Deliver(c.Id,manual.Id,new("publish",12345),ct);
+    Require(manual.Delivery=="failed" && handler.Sent==2);
+    handler.KeyId=12345;
+    await service.Deliver(c.Id,manual.Id,new("publish",12345),ct);
+    Require(manual.Delivery=="published" && handler.Sent==3);
+    await service.SetGroupKey(c.Id,new(12345,false),ct);
+    Require(!c.Vk!.GroupKey && c.VkMode=="manual");
+    Console.WriteLine("PASS: groups.get 1051, public import, community wall permission, identity and explicit delivery");
+}
+finally { dir.Delete(true); }
 await service.Disconnect(null,ct);
-Require(!await db.VkGrants.AnyAsync() && c.Vk==null && c.NextSync==null && await db.Posts.CountAsync()==2);
+Require(!await db.VkGrants.AnyAsync() && c.Vk==null && c.NextSync==null && await db.Posts.CountAsync()==3);
 config["VK_CLIENT_ID"]=config["VK_REDIRECT_URI"]="";
 config["VK_SERVICE_TOKEN"]="test-token";
 await service.Link(new(12345,c.Id,false),ct);
 Require(c.Vk?.Managed==false);
 await Reject(()=>service.Mode(c.Id,new("auto"),ct));
-Require(handler.Sent==2);
+Require(handler.Sent==3);
 Console.WriteLine("PASS: v1 migration, OAuth state, PKCE, refresh, binding, stats permissions, queue, deduplication, uncertain delivery, disconnect, read-only");
 
 sealed class FakeVk : HttpMessageHandler
 {
     public string Challenge="";
     public int Sent, Refreshes;
-    public bool DenyStats,Timeout;
+    public bool DenyStats,Timeout,DenyList,NoWall;
+    public long KeyId;
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
     {
         var uri=request.RequestUri!;
@@ -124,7 +163,19 @@ sealed class FakeVk : HttpMessageHandler
             return Ok(new {access_token="test-token",refresh_token="test-token-r",expires_in=refresh?3600:5,
                 user_id=77,state=form["state"].ToString(),scope="groups"});
         }
-        if (uri.Host!="api.vk.com" || form["access_token"]!="test-token") throw new Exception("Unexpected destination");
+        if (uri.Host!="api.vk.com") throw new Exception("Unexpected destination");
+        if (form["access_token"]=="fake-group-key")
+        {
+            if (uri.AbsolutePath=="/method/groups.getTokenPermissions")
+                return Ok(new {response=new {permissions=new[]{new {name=NoWall?"photos":"wall"}}}});
+            if (uri.AbsolutePath=="/method/groups.getById" && !form.ContainsKey("group_ids") && !form.ContainsKey("group_id"))
+                return Ok(new {response=new {groups=new[]{new {id=KeyId}}}});
+            if (uri.AbsolutePath!="/method/wall.post") throw new Exception("Unexpected use of group token");
+        }
+        else if (form["access_token"]!="test-token" || DenyList && uri.AbsolutePath=="/method/wall.post")
+            throw new Exception("Wrong credential");
+        if (DenyList && uri.AbsolutePath=="/method/groups.get")
+            return Ok(new {error=new {error_code=1051,error_msg="test-token"}});
         var group=new { id=12345,name="Group",photo_100="https://sun.userapi.com/avatar",members_count=500,description="Home" };
         switch (uri.AbsolutePath)
         {

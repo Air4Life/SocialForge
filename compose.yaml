@@ -8,7 +8,8 @@ x-backend: &backend
   networks: [private]
   user: "${SF_UID:-1654}:${SF_GID:-1654}"
   volumes:
-    - type: bind
+    - &media
+      type: bind
       source: ${MEDIA_DIR:-./storage/media}
       target: /data/media
       bind:
@@ -34,6 +35,14 @@ services:
   api:
     <<: *backend
     build: ./src/Server
+    volumes:
+      - *media
+      - type: bind
+        source: ./secrets/vk
+        target: /run/socialforge/vk
+        read_only: true
+        bind:
+          create_host_path: false
     networks: [private, edge]
     environment:
       <<: *db-env

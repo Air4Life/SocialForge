@@ -134,13 +134,19 @@
                     </div>
                   } @empty {<small>ВК не вернул групп с правами редактора или администратора.</small>}
                 }
-                <details [open]="status.kind==='service'">
+                @if(listRestricted()){
+                  <div role="status" class="vk-notice">
+                    <strong>ВК ограничил доступ к списку сообществ</strong>
+                    <p>Для этого типа профиля недоступен groups.get (1051). Подключение сохранено. Введите номер сообщества из настроек ВК. Для публикации можно отдельно подключить ключ группы.</p>
+                  </div>
+                }
+                <details [open]="status.kind==='service'||listRestricted()">
                   <summary>Добавить по ID только для чтения</summary>
                   <div class="actions">
                     <input type="number" min="1" aria-label="ID ВК для чтения" placeholder="Числовой ID группы" [(ngModel)]="publicId">
                     <button class="secondary" [disabled]="busy() || !publicId" (click)="link(publicId,false)">Загрузить</button>
                   </div>
-                  <small>Профиль и доступные посты. Для отправки постов подключите группу через «Мои сообщества».</small>
+                  <small>Профиль и доступные посты. Для адреса vk.com/club123456 введите 123456.</small>
                 </details>
               </div>
             }
@@ -164,12 +170,29 @@
               <div class="item inset">
                 <strong>{{v.group.members??'—'}} подписчиков · цель {{number(p.community.goal)}}</strong>
                 @if(v.group.description){<p class="muted">{{v.group.description}}</p>}
-                <small>{{v.managed?'Управляемая группа':'Только чтение'}} · Обновлено {{v.updated | date:'dd.MM HH:mm'}}</small>
+                <small>{{v.groupKey?'Текстовые публикации по ключу':v.managed?'Управляемая группа':'Только чтение'}} · Обновлено {{v.updated | date:'dd.MM HH:mm'}}</small>
                 @if(p.community.vkError){<p role="alert">{{p.community.vkError}}</p>}
+                @if(!v.managed && (v.groupKey || (vkStatus()?.connected && vkStatus()?.kind!=='service'))){
+                  <div class="vk-notice">
+                    @if(v.groupKey){
+                      <strong>Проверен ключ группы №{{v.group.id}}</strong>
+                      <p>Ключ используется только для отправки текста. Решение о публикации принимает ВК.</p>
+                      <button class="text" (click)="setGroupKey(false)" [disabled]="busy()">Отключить отправку по ключу</button>
+                    } @else {
+                      <strong>Публикация по ключу сообщества</strong>
+                      <p>Создайте в ВК ключ с правом «Стена». В каталоге SocialForge на сервере выполните команду и введите ключ скрыто.</p>
+                      <code>bash ops/vk-key.sh {{v.group.id}}</code>
+                      <div class="actions">
+                        <button class="secondary" [disabled]="busy()" (click)="setGroupKey(true)">Проверить и подключить ключ</button>
+                        <a href="https://github.com/Air4Life/SocialForge/blob/main/docs/vk.md" target="_blank" rel="noopener noreferrer">Инструкция ↗</a>
+                      </div>
+                    }
+                  </div>
+                }
                 <h2>Режим работы с ВК</h2>
                 <div class="actions">
                   @for(m of modes;track m.key){
-                    @if(m.key!=='auto'||v.managed){
+                    @if(m.key!=='auto'||v.managed||v.groupKey){
                       <button class="chip" [class.active]="p.community.vkMode===m.key" [disabled]="busy() || p.community.vkMode===m.key" (click)="vkAction('mode',m.key)">{{m.label}}</button>
                     }
                   }
@@ -177,7 +200,7 @@
                 <small>{{p.community.vkMode==='manual'?'Обновление по кнопке.':'Обновление каждый час.'}}
                   @if(p.community.nextSync){ Следующее · {{p.community.nextSync | date:'dd.MM HH:mm'}}.}
                   @if(p.community.vkMode==='auto'){ Отправятся только одобренные посты, которые вы отдельно поставили в очередь.}
-                  @else if(v.managed){ Отправка постов только вручную.}
+                  @else if(v.managed||v.groupKey){ Отправка постов только вручную.}
                 </small>
               </div>
             </section>
@@ -331,7 +354,7 @@
                           <strong>В очереди ВК</strong><button class="secondary" [disabled]="busy()" (click)="send(post,'cancel')">Отменить отправку</button>
                         } @else if(post.delivery==='sending'){<small>Отправка…</small>}
                         @else if(post.delivery==='unknown'){<small>Результат неизвестен. Проверьте стену. Повторная отправка заблокирована.</small>}
-                        @else if(post.state==='approved' && p.community.vk?.managed){
+                        @else if(post.state==='approved' && (p.community.vk?.managed||p.community.vk?.groupKey)){
                           <button class="primary" [disabled]="busy()" (click)="send(post,'publish')">Опубликовать в ВК сейчас</button>
                           @if(p.community.vkMode==='auto'){
                             <button class="secondary" [disabled]="busy()" (click)="send(post,'queue')">В очередь ВК</button>
