@@ -37,7 +37,14 @@ public sealed class Community
     [JsonIgnore] public string? VkData { get; set; }
     [NotMapped] public VkSnapshot? Vk
     {
-        get => VkData is null ? null : JsonSerializer.Deserialize<VkSnapshot>(VkData);
+        get
+        {
+            var snapshot = VkData is null ? null : JsonSerializer.Deserialize<VkSnapshot>(VkData);
+            // Older ID-based links stored a local hint before ever requesting stats.get.
+            return snapshot is { StatsError: "Для статистики подключите группу из списка управляемых." }
+                ? snapshot with { StatsError = "Нажмите «Обновить», чтобы запросить отчёты по дням." }
+                : snapshot;
+        }
         set => VkData = value is null ? null : JsonSerializer.Serialize(value);
     }
     public string VkMode { get; set; } = "manual";

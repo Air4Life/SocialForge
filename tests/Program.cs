@@ -100,8 +100,23 @@ handler.Timeout=false;
 try { await service.List(ct); throw new Exception("Expected 1051"); }
 catch (VkFailure e) when (e.VkCode==1051 && !e.Message.Contains("test-token")) {}
 await Reject(()=>service.Link(new(12345,c.Id,true),ct));
+var callsBeforeId=handler.StatsCalls;
 await service.Link(new(12345,c.Id,false),ct);
 Require(c.Vk?.Managed==false && !c.Vk.GroupKey && c.Vk.Group.Members==500 && await db.VkGrants.AnyAsync());
+var denied=c.Vk!;
+Require(handler.StatsCalls==callsBeforeId+1 && denied.StatsError!.Contains("1051") && denied.StatsUpdated==null);
+Require(denied.Days.Length==0 && denied.Posts.Single().Likes==3 && c.VkError==null);
+await Reject(()=>service.Mode(c.Id,new("auto"),ct));
+// An existing ID link must recover in place even if groups.get still fails.
+c.Vk=denied with { StatsError="Для статистики подключите группу из списка управляемых." };
+await db.SaveChangesAsync();
+Require(c.Vk!.StatsError!.Contains("Обновить"));
+handler.DenyStats=false;
+await service.Sync(c.Id,ct);
+var synced=c.Vk!;
+Require(handler.StatsCalls==callsBeforeId+2 && !synced.Managed && synced.StatsError==null && synced.StatsUpdated!=null);
+Require(synced.Days.Single() is { Reach:234, Visitors:120, Subscribed:0, Unsubscribed:null });
+await Reject(()=>service.Mode(c.Id,new("auto"),ct));
 var dir=Directory.CreateTempSubdirectory();
 try
 {
@@ -140,7 +155,13 @@ try
     await Reject(()=>service.SetGroupKey(c.Id,new(12345,true),ct));
     handler.NoWall=false;
     await service.SetGroupKey(c.Id,new(12345,true),ct);
+    handler.DenyStats=true;
     await service.Sync(c.Id,ct);
+    var saved=c.Vk!;
+    Require(handler.StatsCalls==callsBeforeId+3 && saved.StatsError!.Contains("1051") && saved.StatsUpdated==synced.StatsUpdated);
+    Require(saved.Days.Single()==synced.Days.Single() && saved.WallError==null && saved.Posts.Single().Likes==3);
+    Require(!c.VkData!.Contains("test-token") && !saved.Managed && c.VkError==null);
+    Console.WriteLine("PASS: ID link stats denied, successful in-place refresh, saved reports after denial with publishing key");
     Require(c.Vk!.GroupKey && !JsonSerializer.Serialize(c).Contains("fake-group-key") && handler.Sent==2);
     var manual=new Post {CommunityId=c.Id, Body="test", State="approved", PlannedAt=DateTime.UtcNow.AddHours(2)};
     db.Add(manual);
@@ -160,8 +181,9 @@ await service.Disconnect(null,ct);
 Require(!await db.VkGrants.AnyAsync() && c.Vk==null && c.NextSync==null && await db.Posts.CountAsync()==3);
 config["VK_CLIENT_ID"]=config["VK_REDIRECT_URI"]="";
 config["VK_SERVICE_TOKEN"]="test-token";
+var callsBeforeService=handler.StatsCalls;
 await service.Link(new(12345,c.Id,false),ct);
-Require(c.Vk?.Managed==false);
+Require(c.Vk?.Managed==false && c.Vk.StatsError!.Contains("Сервисный ключ") && handler.StatsCalls==callsBeforeService);
 await Reject(()=>service.Mode(c.Id,new("auto"),ct));
 Require(handler.Sent==3);
 Console.WriteLine("PASS: v1 migration, OAuth state, PKCE, refresh, binding, stats permissions, queue, deduplication, uncertain delivery, disconnect, read-only");
@@ -169,7 +191,7 @@ Console.WriteLine("PASS: v1 migration, OAuth state, PKCE, refresh, binding, stat
 sealed class FakeVk : HttpMessageHandler
 {
     public string Challenge="";
-    public int Sent, Refreshes;
+    public int Sent, Refreshes, StatsCalls;
     public bool DenyStats,Timeout,DenyList,NoWall;
     public long KeyId;
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
@@ -207,8 +229,12 @@ sealed class FakeVk : HttpMessageHandler
             case "/method/groups.getById":return Ok(new {response=new {groups=new[]{group}}});
             case "/method/wall.get":return Ok(new {response=new {items=new[]{new {owner_id=-12345,id=1,date=1700000000,likes=new {count=3}}}}});
             case "/method/stats.get":
+                StatsCalls++;
+                if (form["group_id"]!="12345" || form["interval"]!="day" || form["intervals_count"]!="7")
+                    throw new Exception("Invalid stats request");
                 if (DenyStats) return Ok(new {error=new {error_code=1051,error_msg="test-token"}});
-                return Ok(new {response=new[]{new {period_from=1700000000,reach=new {reach=234}}}});
+                return Ok(new {response=new[]{new {period_from=1700000000,reach=new {reach=234},
+                    visitors=new {visitors=120},activity=new {subscribed=0}}}});
             case "/method/wall.post" when form["owner_id"]=="-12345" && form["from_group"]=="1"
                 && form["message"]=="test" && form["guid"].ToString().Length==32:
                 Sent++;

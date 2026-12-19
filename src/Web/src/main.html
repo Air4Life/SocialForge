@@ -146,7 +146,7 @@
                     <input type="number" min="1" aria-label="ID ВК для чтения" placeholder="Числовой ID группы" [(ngModel)]="publicId">
                     <button class="secondary" [disabled]="busy() || !publicId" (click)="link(publicId,false)">Загрузить</button>
                   </div>
-                  <small>Профиль и доступные посты. Для адреса vk.com/club123456 введите 123456.</small>
+                  <small>Профиль, стена и доступная статистика. Для адреса vk.com/club123456 введите 123456.</small>
                 </details>
               </div>
             }
@@ -204,7 +204,7 @@
                 </small>
               </div>
             </section>
-            <div class="split">
+            <div class="split vk-feed">
               <section class="panel">
                 <div class="item"><h2>Стена ВК</h2>
                   @if(v.wallUpdated){<small>До 20 записей · {{v.wallUpdated | date:'dd.MM HH:mm'}}</small>}
@@ -218,17 +218,35 @@
                   </article>
                 } @empty { @if(!v.wallError){<div class="empty">На стене нет записей</div>} }
               </section>
-              <section class="panel">
-                <div class="item"><h2>Статистика ВК</h2>
-                  @if(v.statsUpdated){<small>До 7 дней · {{v.statsUpdated | date:'dd.MM HH:mm'}}</small>}
-                  @if(v.statsError){<p role="alert">{{v.statsError}}</p>}
+              <section class="panel vk-stats">
+                @if(v.posts.length){
+                  <div class="item">
+                    <h2>Сводка по записям</h2>
+                    <small>Записей со стены · {{v.posts.length}}</small>
+                    @if(v.wallUpdated){<small>{{v.wallError || p.community.vkError ? 'Сохранено' : 'Обновлено'}} {{v.wallUpdated | date:'dd.MM HH:mm'}}</small>}
+                    <dl class="wall-summary">
+                      @for(metric of wallSummary();track metric.key){
+                        <div>
+                          <dt>{{metric.label}}</dt>
+                          <dd>{{metric.total===null ? '—' : number(metric.total)}}
+                            @if(metric.count && metric.count<v.posts.length){<small>по {{metric.count}} из {{v.posts.length}}</small>}
+                          </dd>
+                        </div>
+                      }
+                    </dl>
+                  </div>
+                }
+                <div class="item">
+                  <h2>Статистика ВК по дням</h2>
+                  @if(v.statsUpdated){<small>До 7 дней · {{v.statsError || p.community.vkError ? 'сохранено' : 'обновлено'}} {{v.statsUpdated | date:'dd.MM HH:mm'}}</small>}
+                  @if(v.statsError){<p role="status" class="vk-notice">{{v.statsError}}</p>}
                 </div>
                 @for(day of v.days;track day.date){
                   <div class="item"><strong>{{day.date | date:'dd.MM.yyyy':'UTC'}}</strong>
                     <small>Охват {{day.reach??'—'}} · Посетители {{day.visitors??'—'}}</small>
                     <small>Подписались {{day.subscribed??'—'}} · Ушли {{day.unsubscribed??'—'}}</small>
                   </div>
-                } @empty { @if(!v.statsError){<div class="empty">Данных пока нет</div>} }
+                } @empty { @if(!v.statsError){<div class="empty">ВК пока не вернул отчёты по дням</div>} }
               </section>
             </div>
           }

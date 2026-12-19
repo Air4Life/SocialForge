@@ -189,6 +189,13 @@ a:hover{text-decoration:underline}
 .large{width:54px;height:54px}
 .vk-count{display:inline-flex;margin-left:10px;color:#075348;padding:4px 8px;background:#ffffff8c}
 .wall-text{display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.vk-feed{align-items:start}
+.vk-stats .vk-notice{margin-top:10px;color:var(--sub);overflow-wrap:anywhere}
+.wall-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0 0}
+.wall-summary div{background:var(--bg);border-radius:10px;padding:10px;overflow-wrap:anywhere}
+.wall-summary dt,.wall-summary small{font-size:13px;color:var(--sub);font-weight:400}
+.wall-summary dd{margin:2px 0 0;font-size:21px;font-weight:650;font-variant-numeric:tabular-nums}
+@media(max-width:790px){.vk-stats{grid-row:1}}
 .vk-connect select{overflow:hidden;text-overflow:ellipsis}
 .vk-connect .inset,.vk-connect.inset{grid-template-columns:minmax(0,1fr)}
 .goal:has(.vk-count) .mountains{height:43%}

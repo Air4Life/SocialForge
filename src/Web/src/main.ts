@@ -84,6 +84,18 @@ class Workspace {
     for(const p of list) counts[p.state]++;
     return counts;
   });
+  wallSummary = computed(()=>{
+    const posts=this.plan()?.community.vk?.posts ?? [];
+    const labels={views:'Просмотры',likes:'Лайки',comments:'Комментарии',shares:'Репосты'};
+    return (Object.keys(labels) as (keyof typeof labels)[]).map(key=>{
+      let count=0, total=0;
+      for(const post of posts){
+        const value=post[key];
+        if(value!=null){total+=value;count++}
+      }
+      return {key,label:labels[key],total:count ? total : null,count};
+    });
+  });
   rows = computed(()=>{
     const list=this.plan()?.posts ?? [];
     if(this.page()==='home') return list.filter(p=>p.delivery!=='published' && Date.parse(p.plannedAt)>=this.now()).slice(0,4);

@@ -88,12 +88,14 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
         string? wallError = null, statsError = null;
         try { posts=await client.Wall(access,id,ct); wallUpdated=DateTime.UtcNow; }
         catch (VkFailure e) { wallError=e.Message; }
-        if (managed && !access.ReadOnly)
+        // A user may have access to stats.get even when groups.get is unavailable.
+        // Only the bound user credential is used here, never the publishing key.
+        if (!access.ReadOnly)
         {
             try { days=await client.Stats(access,id,ct); statsUpdated=DateTime.UtcNow; }
             catch (VkFailure e) { statsError=e.Message; }
         }
-        else statsError = "Для статистики подключите группу из списка управляемых.";
+        else statsError = "Для отчётов по дням нужен вход через VK ID или пользовательский токен. Сервисный ключ их не поддерживает.";
         return new(profile,managed,DateTime.UtcNow,posts,days,wallError,statsError,wallUpdated,statsUpdated,old?.GroupKey ?? false);
     }
 
