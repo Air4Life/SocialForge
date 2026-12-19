@@ -30,14 +30,15 @@ async function verify(browser) {
   const generated = [];
   const profiles = [{id:'profile',label:'№1 · owner@example.org',active:true,enabled:true}];
   page.on('pageerror', e=>errors.push(e.message));
-  await page.route('**/api/**', route=>{
+  await page.route('**/api/**', async route=>{
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname;
     if (path.startsWith('/api/generators/chatgpt/')) {
       const name = path.split('/').at(-1);
       if(name==='status')return route.fulfill({json:{profiles:active?profiles:[]}});
-      if(req.headers()['x-socialforge']!=='1'||req.headers().origin!=='http://127.0.0.1:8787')
+      const headers=await req.allHeaders();
+      if(headers['x-socialforge']!=='1'||headers.origin!=='http://127.0.0.1:8787')
         errors.push('Missing session headers '+name);
       const payload=req.postDataJSON();
       if(name==='start')return route.fulfill({status:400,json:{message:'Test cancelled'}});
@@ -160,7 +161,7 @@ async function verify(browser) {
   const field=page.getByLabel('Текст публикации',{exact:true});
   await field.fill('Мой текст');
   await page.getByRole('button',{name:'Помощник ChatGPT'}).click();
-  await page.getByLabel('Модель',{exact:true}).selectOption('two');
+  await page.getByRole('combobox',{name:'Модель',exact:true}).selectOption('two');
   await page.getByLabel('Задание для ChatGPT').fill('Задание');
   await page.getByRole('button',{name:'Создать текст'}).click();
   await page.getByText('Подготовленный текст',{exact:true}).waitFor();

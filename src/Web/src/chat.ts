@@ -8,7 +8,7 @@ export class ChatError extends Error {}
 
 export async function chatRequest<T>(path:string, data?:unknown, signal?:AbortSignal):Promise<T>{
   const res=await fetch('/api/generators/chatgpt/'+path, {
-    method:data===undefined?'GET':'POST', signal,
+    method:data===undefined?'GET':'POST', signal, referrerPolicy:'same-origin',
     headers:{'Content-Type':'application/json','X-SocialForge':'1'},
     body:JSON.stringify(data)
   });

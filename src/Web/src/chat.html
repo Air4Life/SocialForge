@@ -11,11 +11,12 @@
             <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Расход и лимиты ↗</a>
           </div>
           @if(models().length){
-            <label>Модель
-              <select [(ngModel)]="model" [disabled]="busy()">
+            <div class="model">
+              <label for="chat-model">Модель</label>
+              <select id="chat-model" [(ngModel)]="model" [disabled]="busy()">
                 @for(m of models();track m.slug){<option [value]="m.slug">{{m.name}}</option>}
               </select>
-            </label>
+            </div>
             <label>Задание для ChatGPT
               <textarea rows="3" [disabled]="busy()" maxlength="2500" [(ngModel)]="prompt"
                 placeholder="Напиши короткий пост о трёх способах сделать кухню уютнее без ремонта. Закончи вопросом к читателям."></textarea>

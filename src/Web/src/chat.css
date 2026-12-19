@@ -10,5 +10,6 @@
 .check{display:flex;align-items:center;gap:10px;cursor:pointer}
 .check input{width:17px;height:17px;flex-shrink:0;accent-color:var(--accent)}
 small{overflow-wrap:anywhere}
+.model{display:grid;gap:6px;min-width:0}
 select{max-width:480px}
 @media(max-width:540px){.trigger{padding:14px 16px}.inside{padding:0 16px 16px}}
