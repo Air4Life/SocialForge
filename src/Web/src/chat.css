@@ -11,6 +11,8 @@
 .check input{width:17px;height:17px;flex-shrink:0;accent-color:var(--accent)}
 small,code{overflow-wrap:anywhere}
 code{display:block;margin-top:8px;user-select:all;white-space:normal}
+summary{cursor:pointer;color:var(--accent);font-weight:600}
+details p{padding:10px 0;border-bottom:1px solid var(--edge);overflow-wrap:anywhere}
 .model{display:grid;gap:6px;min-width:0}
 select{max-width:480px}
 @media(max-width:540px){.trigger{padding:14px 16px}.inside{padding:0 16px 16px}}

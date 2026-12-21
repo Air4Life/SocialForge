@@ -92,6 +92,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     var store = scope.ServiceProvider.GetRequiredService<Store>();
     await store.Database.EnsureCreatedAsync();
     await VkSchema.Upgrade(store);
+    await WritingProfiles.Upgrade(store);
 }
 
 app.Use(async (http, next) =>
@@ -146,6 +147,7 @@ api.MapPost("/communities", async (CreateCommunity input, Store db, Cancellation
 });
 
 var groups = api.MapGroup("/communities/{id:guid}");
+groups.MapWriting();
 groups.MapGet("", async (Guid id, Store db, CancellationToken ct) =>
 {
     var community = await db.Communities.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);

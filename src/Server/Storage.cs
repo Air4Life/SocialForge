@@ -45,6 +45,7 @@ public sealed class Community
     public int Goal { get; set; } = 10000;
     public int IntervalHours { get; set; }
     public DateTime? NextCheck { get; set; }
+    [JsonIgnore] public string? WritingJson { get; set; }
     [JsonIgnore] public string? VkBinding { get; set; }
     [JsonIgnore] public string? VkData { get; set; }
     [NotMapped] public VkSnapshot? Vk

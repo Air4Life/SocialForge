@@ -102,6 +102,18 @@ key = call("communities", entry, 201)["id"]
 call("communities", entry, 409)
 other = call("communities", dict(entry, vkId=None), 201)["id"]
 url = "communities/" + key
+writing = url + "/writing"
+initial = call(writing)
+assert not initial["settings"]["useHistory"] and initial["excerpts"] == []
+profile = dict(initial["settings"], topic="  Дом  ", examples="Пример", useHistory=True, defaultModel="demo")
+call(writing, profile, 403, client=False, method="PUT")
+call(writing, dict(profile, examples="a"*4001), 400, method="PUT")
+saved = call(writing, profile, method="PUT")
+assert saved["settings"]["topic"] == "Дом" and call(writing) == saved
+call(writing, profile, 409, method="PUT")
+assert call("communities/" + other + "/writing") == initial
+assert all("writingJson" not in item for item in call("communities"))
+print("PASS: writing profile persistence, isolation, request validation and optimistic concurrency")
 call("vk/" + key + "/mode", {"mode": "auto"}, 400)
 assert call(url)["community"]["vk"] is None
 call(url + "/schedule", {"hours": 3}, 400)
@@ -118,6 +130,7 @@ for state in ["review", "approved"]:
 assert call("communities/" + other)["posts"] == []
 call("vk/" + key + "/posts/" + post["id"], {"action":"publish","vkId":12345}, 400)
 assert call(url)["posts"][0]["delivery"] == "none"
+assert call(writing)["excerpts"] == []
 # Exercise the authenticated DELETE route through Nginx at every editorial stage.
 for transitions in ([], ["review"], ["review", "approved"]):
     disposable = call(url + "/posts", draft)

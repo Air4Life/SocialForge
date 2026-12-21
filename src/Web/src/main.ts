@@ -3,7 +3,9 @@ import {bootstrapApplication} from '@angular/platform-browser';
 import {FormsModule} from '@angular/forms';
 import {DatePipe, NgTemplateOutlet} from '@angular/common';
 import {IconComponent} from './icons';
-import {ChatPanel, ChatError, finishChat} from './chat';
+import {ChatPanel, finishChat} from './chat';
+import {ChatError} from './chat-api';
+import {WritingDialog} from './writing';
 
 class VkRequestError extends Error {
   readonly vkCode:number|null;
@@ -38,7 +40,7 @@ type Filter = 'all' | Post['state'];
 type Page = 'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
 
 @Component({
-  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel], templateUrl:'./main.html'
+  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel, WritingDialog], templateUrl:'./main.html'
 })
 class Workspace {
   auth = signal(false);

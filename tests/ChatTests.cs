@@ -83,6 +83,10 @@ static class ChatTests
             stub.Truncate=true;
             await Reject(()=>generator.Generate(request with { Draft = "Черновик" },ct));
             Check(stub.Input.EndsWith("Черновик") && stub.Requests==2);
+            stub.Truncate=false;
+            await generator.Generate(request with {EditorialRules="Тёплый тон", Samples="Материал из стены"},ct);
+            Check(stub.Instructions.Contains("Тёплый тон") && !stub.Instructions.Contains("Материал из стены"));
+            Check(stub.Input.Contains("Материал из стены") && !stub.Input.Contains("Тёплый тон"));
             // An HTTP 200 may still fail after streaming has started. Never retry
             // automatically or surface the prompt, credentials or upstream messages.
             async Task Fails(string body, string expected, string media="text/event-stream",
@@ -178,7 +182,7 @@ static class ChatTests
     sealed class Stub : HttpMessageHandler, IHttpClientFactory
     {
         readonly RSA rsa=RSA.Create(2048);
-        public string Nonce="", Challenge="", Subject="owner", Input="";
+        public string Nonce="", Challenge="", Subject="owner", Input="", Instructions="";
         public bool Revoked, Truncate, Consent=true;
         public int Exchanges, Refreshes, Requests;
         public HttpResponseMessage? Reply;
@@ -234,6 +238,7 @@ static class ChatTests
             var json=JsonSerializer.Deserialize<JsonElement>(body);
             Check(!json.GetProperty("store").GetBoolean() && json.GetProperty("stream").GetBoolean());
             Check(json.GetProperty("model").GetString()=="model" && !body.Contains("grant-secret"));
+            Instructions=json.GetProperty("instructions").GetString()!;
             Input=json.GetProperty("input")[0].GetProperty("content").GetString()!;
             var stream="data: {\"type\":\"response.output_text.delta\",\"delta\":\"Новый \"}\n\n"+
                 "data: {\"type\":\"response.output_text.delta\",\"delta\":\"текст\"}\n\n";

@@ -311,6 +311,7 @@
               <div>@if(c.vk){ВК · {{c.vk.group.members??'—'}} / }Цель · <b>{{number(c.goal)}}</b> подписчиков</div>
               <span class="muted">Проверки · {{period(c.intervalHours)}}</span>
               <button [class]="c.id===plan()?.community?.id?'primary':'secondary'" [disabled]="busy()" (click)="open(c.id)">Открыть сообщество</button>
+              <sf-writing [group]="c" [disabled]="busy()" (expired)="chatExpired()"/>
               @if(!c.vk){<button class="text" (click)="connectPage(c.id)">Подключить ВК</button>}
             </section>
           }
@@ -420,7 +421,7 @@
             </div>
           }
           @if(page()==='editor'){
-            <sf-chat [editor]="true" [draft]="body" (insert)="body=$event" (settings)="go('settings')" (expired)="chatExpired()"/>
+            <sf-chat [editor]="true" [group]="p.community" [draft]="body" (insert)="body=$event" (settings)="go('settings')" (expired)="chatExpired()"/>
             <form class="panel inset" (ngSubmit)="draft()">
               <h2>{{p.community.name}}</h2>
               <label>Текст публикации<textarea name="body" placeholder="Напишите текст поста" rows="7" required maxlength="5000" [(ngModel)]="body"></textarea></label>

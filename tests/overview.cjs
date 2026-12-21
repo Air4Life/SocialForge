@@ -28,6 +28,8 @@ async function verify(browser) {
   const errors = [];
   let active = false;
   const generated = [];
+  let writing = {settings:{revision:'v0',topic:'',audience:'',tone:'',style:'',restrictions:'',examples:'',
+    defaultModel:'',useHistory:false},excerpts:[]};
   const profiles = [{id:'profile',label:'№1 · owner@example.org',active:true,enabled:true}];
   page.on('pageerror', e=>errors.push(e.message));
   await page.route('**/api/**', async route=>{
@@ -55,6 +57,15 @@ async function verify(browser) {
         }});
         return route.fulfill({json:{text:'Подготовленный текст'}});
       }
+    }
+    if (path === '/api/communities/group/writing') {
+      if(req.method()==='PUT'){
+        const data=req.postDataJSON();
+        if((await req.allHeaders())['x-socialforge']!=='1'||data.revision!==writing.settings.revision)
+          errors.push('Invalid writing settings request');
+        writing={settings:{...data,revision:'v1'},excerpts:data.useHistory?['Со стены']:[]};
+      }
+      return route.fulfill({json:writing});
     }
     if (path === '/api/communities') return route.fulfill({json: [community]});
     if (path === '/api/communities/group') return route.fulfill({json: plan});
@@ -200,6 +211,39 @@ async function verify(browser) {
   console.log('PASS: ChatGPT stream error, draft and previous result preserved, manual retry');
   console.log('PASS: ChatGPT sign-in return, model choice, mobile preview, explicit draft sharing and replacement');
   await page.setViewportSize({width:1200,height:860});
+  await page.locator('nav').getByText('Сообщества',{exact:true}).click();
+  await page.getByRole('button',{name:'Настройки ИИ'}).click();
+  const settings=page.getByRole('dialog',{name:'Настройки ИИ'});
+  await settings.getByLabel('Тематика и описание').fill('Дом');
+  await settings.getByLabel('Примеры удачных публикаций').fill('Пример поста');
+  await settings.getByLabel('Модель по умолчанию').selectOption('two');
+  await page.setViewportSize({width:320,height:680});
+  await settings.getByRole('checkbox').check();
+  assert(await settings.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+  await settings.getByRole('button',{name:'Сохранить настройки'}).click();
+  await settings.waitFor({state:'hidden'});
+  assert.equal(writing.settings.topic,'Дом');
+  await page.setViewportSize({width:1200,height:860});
+  await page.getByRole('button',{name:'Открыть сообщество'}).click();
+  await page.getByText('Создать пост',{exact:true}).click();
+  await page.getByRole('button',{name:'Помощник ChatGPT'}).click();
+  await page.locator('.composer summary').click();
+  await page.getByText('Со стены',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('combobox',{name:'Модель',exact:true}).inputValue(),'two');
+  await page.getByRole('button',{name:'Настройки ИИ'}).click();
+  await settings.getByLabel('Тематика и описание').waitFor();
+  assert.equal(await settings.getByLabel('Тематика и описание').inputValue(),'Дом');
+  await settings.getByRole('button',{name:'Отмена'}).click();
+  await page.getByLabel('Задание для ChatGPT').fill('Идея');
+  await page.getByRole('button',{name:'Создать текст'}).click();
+  await page.locator('.composer .preview').waitFor();
+  assert.deepEqual(generated[3].writing,{communityId:'group',revision:'v1',useProfile:true,useHistory:true,excerpts:['Со стены']});
+  await page.getByRole('checkbox',{name:'Применить правила и примеры сообщества'}).uncheck();
+  await page.getByRole('checkbox',{name:'Учитывать последние публикации',exact:true}).uncheck();
+  await page.getByText('Ещё вариант').click();
+  await page.getByText('Ещё вариант').waitFor();
+  assert.deepEqual(generated[4],{profile:'profile',model:'two',draft:null,prompt:'Идея'});
+  console.log('PASS: community AI dialog, mobile layout, default model and per-request history opt-out');
   await page.locator('nav').getByText('ВКонтакте',{exact:true}).click();
   await page.getByText('Как получить отчёты').click();
   const message=await page.getByLabel('Текст обращения в поддержку ВК').inputValue();

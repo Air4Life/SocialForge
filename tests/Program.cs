@@ -35,11 +35,14 @@ db.ChangeTracker.Clear();
 await db.Database.ExecuteSqlRawAsync("""
     DROP TABLE "VkGrants";
     ALTER TABLE "Communities" DROP COLUMN "VkBinding", DROP COLUMN "VkMode", DROP COLUMN "VkData",
-        DROP COLUMN "NextSync", DROP COLUMN "VkError";
+        DROP COLUMN "NextSync", DROP COLUMN "VkError", DROP COLUMN "WritingJson";
     ALTER TABLE "Posts" DROP COLUMN "Delivery", DROP COLUMN "WallId", DROP COLUMN "DeliveryError";
     """);
 await VkSchema.Upgrade(db);
 await VkSchema.Upgrade(db);
+await WritingProfiles.Upgrade(db);
+await WritingProfiles.Upgrade(db);
+await WritingTests.Run(db);
 c = await db.Communities.SingleAsync();
 post = await db.Posts.SingleAsync();
 Require(c.Goal==321 && c.IntervalHours==6 && c.VkMode=="manual" && post.Delivery=="none");

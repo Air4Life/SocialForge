@@ -5,6 +5,12 @@
     </button>
     @if(open()){
       <div class="stack inside">
+        @if(group;as g){
+          <div class="line">
+            <strong>{{g.name}}</strong>
+            <sf-writing [group]="g" [models]="models()" [disabled]="busy()" (saved)="configure($event)" (expired)="expired.emit()"/>
+          </div>
+        }
         @if(account()?.enabled){
           <div class="line">
             <small>Используется план ChatGPT · {{account()?.label}}</small>
@@ -17,6 +23,23 @@
                 @for(m of models();track m.slug){<option [value]="m.slug">{{m.name}}</option>}
               </select>
             </div>
+            @if(missingDefault()){<small>Сохранённая модель недоступна. Проверьте выбор перед генерацией.</small>}
+            @if(hasProfile()){
+              <label class="check"><input type="checkbox" [(ngModel)]="useProfile" [disabled]="busy()"> Применить правила и примеры сообщества</label>
+            }
+            @if(writing();as view){
+              @if(view.settings.useHistory){
+                <label class="check"><input type="checkbox" [(ngModel)]="useHistory" [disabled]="busy()"> Учитывать последние публикации</label>
+                @if(useHistory){
+                  @if(view.excerpts.length){
+                    <details>
+                      <summary>Фрагменты публикаций · {{view.excerpts.length}}</summary>
+                      @for(item of view.excerpts;track $index){<p>{{item}}</p>}
+                    </details>
+                  } @else {<small>Пока нет опубликованных текстов для сравнения.</small>}
+                }
+              }
+            }
             <label>Задание для ChatGPT
               <textarea rows="3" [disabled]="busy()" maxlength="2500" [(ngModel)]="prompt"
                 placeholder="Напиши короткий пост о трёх способах сделать кухню уютнее без ремонта. Закончи вопросом к читателям."></textarea>
@@ -24,7 +47,7 @@
             @if(draft.trim()){
               <label class="check"><input type="checkbox" [(ngModel)]="useDraft" [disabled]="busy()"> Передать текст из редактора для доработки</label>
             }
-            <small>В OpenAI уйдёт {{useDraft && draft.trim()?'задание и текст из редактора':'только задание'}}. Ответ появится здесь для проверки.</small>
+            <small>В OpenAI отправим задание{{useDraft && draft.trim()?', текст из редактора':''}}{{useProfile?', правила и примеры':''}}{{useHistory && writing()?.excerpts?.length?', фрагменты публикаций':''}}. Ответ появится здесь для проверки.</small>
             <div class="actions">
               <button class="primary" [disabled]="busy()||!prompt.trim()||!model" (click)="generate()">
                 {{busy()?'Готовим текст…':text()?'Ещё вариант':'Создать текст'}}

@@ -1,0 +1,24 @@
+:host{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+:host>small,.heading strong{color:var(--accent);font-size:14px}
+.writing{width:min(800px,95vw);max-height:92dvh;overflow:hidden}
+form{display:flex;flex-direction:column;max-height:calc(92dvh - 2px);text-align:left}
+.heading,.bottom,form>p{padding:16px 22px}
+.heading{border-bottom:1px solid var(--edge);flex-wrap:nowrap}
+.heading>div{min-width:0}
+.heading strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.scroll{overflow:auto;overscroll-behavior:contain;display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:18px 22px}
+.inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.full{grid-column:1/-1}
+textarea{font:inherit;line-height:1.45;min-height:70px}
+.memory{display:flex;align-items:flex-start;gap:12px;padding:14px;border:1px solid var(--edge);border-radius:12px;cursor:pointer;background:var(--bg)}
+.memory input{width:17px;height:17px;flex-shrink:0;accent-color:var(--accent);margin:2px 0}
+.memory small{margin-top:4px;font-weight:400}
+.bottom{border-top:1px solid var(--edge)}
+.bottom p{margin-bottom:10px}
+.bottom .actions{gap:16px}
+@media(max-width:620px){
+  .inputs{grid-template-columns:minmax(0,1fr)}
+  .heading,.bottom,.scroll{padding:13px 15px}
+  .bottom .actions{gap:10px}
+  textarea{font-size:16px}
+}

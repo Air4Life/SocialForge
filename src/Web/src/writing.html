@@ -1,0 +1,47 @@
+<button type="button" class="text" [disabled]="disabled" (click)="show(dialog)">
+  <sf-icon name="sliders"/>Настройки ИИ
+</button>
+@if(success()){<small role="status">Сохранено</small>}
+<dialog #dialog class="plan-dialog writing" aria-label="Настройки ИИ" (cancel)="$event.preventDefault();close(dialog)">
+  <form (ngSubmit)="save(dialog)">
+    <div class="line heading">
+      <div><h2>Настройки ИИ</h2><strong>{{group.name}}</strong></div>
+      <button type="button" class="icon" aria-label="Закрыть" [disabled]="saving()" (click)="close(dialog)"><sf-icon name="cross"/></button>
+    </div>
+    @if(profile();as p){
+      <div class="scroll">
+        <small>Заполните нужные поля. Настройки применяются только к этому сообществу. При генерации их можно отключить.</small>
+        <div class="inputs">
+          @for(f of fields;track f.key){
+            <label [class.full]="f.key==='examples'||f.key==='restrictions'">
+              <span>{{f.label}}</span>
+              <textarea [name]="f.key" [disabled]="saving()" [rows]="f.key==='examples'?4:2"
+                [placeholder]="f.hint" [maxLength]="f.max" [(ngModel)]="p[f.key]"></textarea>
+            </label>
+          }
+        </div>
+        <label>Модель по умолчанию
+          <select name="defaultModel" [(ngModel)]="p.defaultModel" [disabled]="saving()">
+            <option value="">Первая доступная модель</option>
+            @if(p.defaultModel&&!hasModel(p.defaultModel)){<option [value]="p.defaultModel">{{p.defaultModel}} · сохранённая</option>}
+            @for(m of choices();track m.slug){<option [value]="m.slug">{{m.name}}</option>}
+          </select>
+        </label>
+        @if(note()){<small>{{note()}}</small>}
+        <label class="memory">
+          <input type="checkbox" name="useHistory" [(ngModel)]="p.useHistory" [disabled]="saving()">
+          <span><b>Учитывать последние публикации</b>
+            <small>При генерации передавать ChatGPT начало 10 последних опубликованных записей из плана и со стены ВК, до 240 символов из каждой. Черновики в историю не входят.</small>
+          </span>
+        </label>
+      </div>
+    } @else if(!error()){<p role="status" class="muted">Загружаем настройки…</p>}
+    <div class="bottom">
+      @if(error()){<p role="alert">{{error()}}</p>}
+      <div class="actions">
+        <button type="button" class="text" [disabled]="saving()" (click)="close(dialog)">Отмена</button>
+        <button type="submit" class="primary" [disabled]="!profile()||saving()">{{saving()?'Сохраняем…':'Сохранить настройки'}}</button>
+      </div>
+    </div>
+  </form>
+</dialog>

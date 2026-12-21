@@ -1,25 +1,8 @@
 import {Component, ElementRef, Input, ViewChild, computed, output, signal} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 
-interface Profile {id:string; label:string; active:boolean; enabled:boolean}
-interface Model {slug:string; name:string}
-interface ChatStatus {profiles:Profile[]; welcome:boolean}
-export class ChatError extends Error {
-  readonly diagnostic:string;
-  constructor(message:string,diagnostic=''){super(message);this.diagnostic=diagnostic}
-}
-
-export async function chatRequest<T>(path:string, data?:unknown, signal?:AbortSignal):Promise<T>{
-  const res=await fetch('/api/generators/chatgpt/'+path, {
-    method:data===undefined?'GET':'POST', signal, referrerPolicy:'same-origin',
-    headers:{'Content-Type':'application/json','X-SocialForge':'1'},
-    body:JSON.stringify(data)
-  });
-  if(res.status===401)throw new Error('401');
-  const value=await res.json().catch(()=>null);
-  if(!res.ok||!value)throw new ChatError(value?.message||'Не удалось получить ответ от SocialForge.',value?.diagnostic??'');
-  return value as T;
-}
+import {ChatError, ChatStatus, Model, chatRequest} from './chat-api';
+import {WritingDialog, WritingView, writingRequest} from './writing';
 
 export function finishChat(params:URLSearchParams){
   return chatRequest<ChatStatus>('callback',{
@@ -29,10 +12,11 @@ export function finishChat(params:URLSearchParams){
 }
 
 @Component({
-  selector:'sf-chat',imports:[FormsModule],templateUrl:'./chat.html',styleUrl:'./chat.css'
+  selector:'sf-chat',imports:[FormsModule,WritingDialog],templateUrl:'./chat.html',styleUrl:'./chat.css'
 })
 export class ChatPanel {
   @Input() editor=false;
+  @Input() group?:{id:string;name:string};
   @Input() draft='';
   @Input() welcome=false;
   @ViewChild('intro') intro?:ElementRef<HTMLDialogElement>;
@@ -41,7 +25,7 @@ export class ChatPanel {
   expired=output<void>();
   dismiss=output<void>();
   local=location.hostname==='127.0.0.1' && location.protocol==='http:';
-  profiles=signal<Profile[]>([]);
+  profiles=signal<ChatStatus['profiles']>([]);
   account=computed(()=>this.profiles().find(p=>p.active));
   open=signal(false);
   ready=signal(false);
@@ -55,6 +39,17 @@ export class ChatPanel {
   model='';
   selected='';
   useDraft=false;
+  writing=signal<WritingView|null>(null);
+  hasProfile=computed(()=>{
+    const p=this.writing()?.settings;
+    return !!(p&&(p.topic||p.audience||p.tone||p.style||p.restrictions||p.examples));
+  });
+  useProfile=false;
+  useHistory=false;
+  missingDefault=computed(()=>{
+    const saved=this.writing()?.settings.defaultModel;
+    return !!saved&&!this.models().some(m=>m.slug===saved);
+  });
   private controller=new AbortController();
 
   ngOnInit(){if(!this.editor)this.load()}
@@ -81,14 +76,25 @@ export class ChatPanel {
     this.open.update(v=>!v);
     if(this.open() && !this.ready())this.load();
   }
+  configure(view:WritingView){
+    this.writing.set(view);
+    this.useProfile=this.hasProfile();
+    this.useHistory=view.settings.useHistory;
+    this.model=this.models().find(m=>m.slug===view.settings.defaultModel)?.slug ?? this.models()[0]?.slug ?? '';
+  }
   load(){
     void this.run(async()=>{
       await this.status();
       const profile=this.account()?.id;
-      if(!this.editor||!profile||!this.account()?.enabled)return;
+      if(!this.editor||!this.group)return;
+      const view=await writingRequest(this.group.id,this.controller.signal);
+      if(!profile||!this.account()?.enabled){this.models.set([]);this.configure(view);return}
       const models=await chatRequest<Model[]>('models',{profile},this.controller.signal);
       this.models.set(models);
-      this.model=models.find(m=>m.slug===this.model)?.slug ?? models[0]?.slug ?? '';
+      if(this.writing()?.settings.revision===view.settings.revision){
+        this.writing.set(view);
+        if(!models.some(m=>m.slug===this.model))this.model=models[0]?.slug??'';
+      }else this.configure(view);
     });
   }
   connect(){
@@ -112,9 +118,15 @@ export class ChatPanel {
   generate(){
     if(!this.account()?.enabled||!this.prompt.trim()||!this.model)return;
     void this.run(async()=>{
+      const view=this.writing();
+      const writing=view&&this.group&&(this.useProfile||this.useHistory)?{
+        communityId:this.group.id,revision:view.settings.revision,
+        useProfile:this.useProfile,useHistory:this.useHistory,
+        excerpts:this.useHistory?view.excerpts:undefined
+      }:undefined;
       const result=await chatRequest<{text:string}>('generate',{
         profile:this.account()?.id,model:this.model,prompt:this.prompt.trim(),
-        draft:this.useDraft&&this.draft.trim()?this.draft:null
+        draft:this.useDraft&&this.draft.trim()?this.draft:null,writing
       },this.controller.signal);
       this.text.set(result.text);
     });
