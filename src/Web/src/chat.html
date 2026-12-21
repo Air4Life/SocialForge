@@ -50,7 +50,10 @@
         }
         @if(busy()&&!models().length){<small role="status">Загружаем…</small>}
         @if(error()){
-          <p role="alert">{{error()}}</p>
+          <div role="alert">
+            <p>{{error()}}</p>
+            @if(diagnostic()){<code>{{diagnostic()}}</code>}
+          </div>
           <div class="actions">
             @if(!models().length){<button class="secondary" (click)="load()">Проверить подключение</button>}
             <button class="text" (click)="settings.emit()">Настройки ChatGPT</button>

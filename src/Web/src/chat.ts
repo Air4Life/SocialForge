@@ -4,7 +4,10 @@ import {FormsModule} from '@angular/forms';
 interface Profile {id:string; label:string; active:boolean; enabled:boolean}
 interface Model {slug:string; name:string}
 interface ChatStatus {profiles:Profile[]; welcome:boolean}
-export class ChatError extends Error {}
+export class ChatError extends Error {
+  readonly diagnostic:string;
+  constructor(message:string,diagnostic=''){super(message);this.diagnostic=diagnostic}
+}
 
 export async function chatRequest<T>(path:string, data?:unknown, signal?:AbortSignal):Promise<T>{
   const res=await fetch('/api/generators/chatgpt/'+path, {
@@ -14,7 +17,7 @@ export async function chatRequest<T>(path:string, data?:unknown, signal?:AbortSi
   });
   if(res.status===401)throw new Error('401');
   const value=await res.json().catch(()=>null);
-  if(!res.ok||!value)throw new ChatError(value?.message||'Не удалось получить ответ от SocialForge.');
+  if(!res.ok||!value)throw new ChatError(value?.message||'Не удалось получить ответ от SocialForge.',value?.diagnostic??'');
   return value as T;
 }
 
@@ -44,6 +47,7 @@ export class ChatPanel {
   ready=signal(false);
   busy=signal(false);
   error=signal('');
+  diagnostic=signal('');
   note=signal('');
   models=signal<Model[]>([]);
   text=signal('');
@@ -59,10 +63,11 @@ export class ChatPanel {
 
   private async run(task:()=>Promise<void>){
     if(this.busy())return;
-    this.busy.set(true);this.error.set('');this.note.set('');
+    this.busy.set(true);this.error.set('');this.diagnostic.set('');this.note.set('');
     try{await task()}catch(e){
       if(this.controller.signal.aborted)return;
       if(e instanceof Error && e.message==='401'){this.expired.emit();return}
+      if(e instanceof ChatError)this.diagnostic.set(e.diagnostic);
       this.error.set(e instanceof ChatError?e.message:'Не удалось связаться с SocialForge.');
     }finally{this.busy.set(false)}
   }

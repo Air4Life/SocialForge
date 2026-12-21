@@ -50,6 +50,9 @@ async function verify(browser) {
         return route.fulfill({json:[{slug:'one',name:'First'},{slug:'two',name:'Second'}]});
       if(name==='generate' && active){
         generated.push(payload);
+        if(generated.length===2)return route.fulfill({status:400,json:{
+          message:'Достигнут лимит приложения.',diagnostic:'HTTP 200 · response.failed · subscription_sharing_usage_limit_exceeded · request_id=req_example'
+        }});
         return route.fulfill({json:{text:'Подготовленный текст'}});
       }
     }
@@ -173,6 +176,16 @@ async function verify(browser) {
   }
   await page.getByLabel('Передать текст из редактора').check();
   await page.getByText('Ещё вариант').click();
+  const failed=page.locator('.composer [role=alert]');
+  await failed.getByText('Достигнут лимит приложения.').waitFor();
+  await failed.getByText(/subscription_sharing_usage_limit_exceeded/).waitFor();
+  assert.equal(await field.inputValue(),'Мой текст');
+  assert.equal(await page.getByLabel('Задание для ChatGPT').inputValue(),'Задание');
+  assert.equal(await page.locator('.composer .preview p').innerText(),'Подготовленный текст');
+  assert(await failed.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.equal(generated.length,2);
+  await page.getByText('Ещё вариант').click();
+  await failed.waitFor({state:'hidden'});
   const apply=page.getByText('Вставить в редактор');
   page.once('dialog',d=>d.dismiss());
   await apply.click();
@@ -183,7 +196,8 @@ async function verify(browser) {
   await apply.waitFor({state:'hidden'});
   await page.waitForFunction(()=>document.querySelector('textarea[name=body]')?.value==='Подготовленный текст');
   assert.equal(await field.inputValue(),'Подготовленный текст');
-  assert.equal(generated.length,2);
+  assert.equal(generated.length,3);
+  console.log('PASS: ChatGPT stream error, draft and previous result preserved, manual retry');
   console.log('PASS: ChatGPT sign-in return, model choice, mobile preview, explicit draft sharing and replacement');
   await page.setViewportSize({width:1200,height:860});
   await page.locator('nav').getByText('ВКонтакте',{exact:true}).click();

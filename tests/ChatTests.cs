@@ -83,6 +83,52 @@ static class ChatTests
             stub.Truncate=true;
             await Reject(()=>generator.Generate(request with { Draft = "Черновик" },ct));
             Check(stub.Input.EndsWith("Черновик") && stub.Requests==2);
+            // An HTTP 200 may still fail after streaming has started. Never retry
+            // automatically or surface the prompt, credentials or upstream messages.
+            async Task Fails(string body, string expected, string media="text/event-stream",
+                HttpStatusCode httpStatus=HttpStatusCode.OK, string? action=null)
+            {
+                var sent=stub.Requests;
+                stub.Reply=new HttpResponseMessage(httpStatus) { Content=new StringContent(body,Encoding.UTF8,media) };
+                stub.Reply.Headers.Add("x-request-id","req_test1");
+                try { await generator.Generate(request,ct); }
+                catch(GeneratorError error)
+                {
+                    Check(error.Diagnostic!=null && error.Diagnostic.Contains(expected) &&
+                          error.Diagnostic.Contains("request_id=req_test1") && error.Diagnostic.Contains($"HTTP {(int)httpStatus}"));
+                    if(action!=null) Check(error.Message.Contains(action));
+                    Check(!(error.Message+error.Diagnostic).Contains("private") && stub.Requests==sent+1);
+                    return;
+                }
+                throw new Exception("Unexpected generation success "+expected);
+            }
+            const string partial="data: {\"type\":\"response.output_text.delta\",\"delta\":\"private\"}\n\n";
+            await Fails(partial+"data: [DONE]\n\n","stream_ended_before_completion");
+            await Fails("data: {\"type\":\"response.output_text.done\",\"text\":\"private\"}\n\n","stream_ended_without_text");
+            await Fails(partial+"data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"private\"}}}\n\n",
+                "response.failed · subscription_sharing_usage_limit_exceeded",action:"Расход и лимиты");
+            await Fails("event: response.failed\ndata: {\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_unavailable\"}}}\n\n",
+                "subscription_sharing_usage_unavailable",action:"Повторите позже");
+            await Fails(partial+"data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n",
+                "response.incomplete · max_output_tokens",action:"Сократите");
+            await Fails("data: {\"type\":\"error\",\"code\":\"invalid_request_error\",\"param\":\"input[0].content\",\"message\":\"private\"}\n\n",
+                "invalid_request_error · param=input[0].content");
+            await Fails("data: {\"type\":\"response.refusal.delta\",\"delta\":\"private\"}\n\n","response.refusal");
+            await Fails("data: {not-valid}\n\n","invalid_json");
+            await Fails("<html>private</html>","unexpected_html","text/html");
+            await Fails("{\"error\":{\"code\":\"server_error\",\"message\":\"private\"}}","server_error","application/json");
+            await Fails("{\"error\":{\"code\":\"subscription_sharing_unsupported_capability\",\"param\":\"model\"}}",
+                "subscription_sharing_unsupported_capability · param=model","application/json",HttpStatusCode.BadRequest);
+            await Fails("{\"detail\":\"private\"}","http.detail","application/json",HttpStatusCode.Forbidden);
+            const string final="event: response.completed\ndata: {\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\"},{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Весь текст\"}]}]}}\n\n";
+            foreach(var prefix in new[]{"",partial})
+            {
+                stub.Reply=new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent(prefix+final,Encoding.UTF8,"text/event-stream") };
+                Check(await generator.Generate(request,ct)=="Весь текст");
+            }
+            Check(stub.Refreshes==1);
+            Console.WriteLine("PASS: OpenAI 200 failures, incomplete responses, refusals, final text, no duplicate generation or secret echo");
             Check(await auth.Disconnect(id,ct) && stub.Revoked);
             Check(!File.ReadAllText(path).Contains("grant-secret"));
             await Reject(()=>auth.Access(id,ct));
@@ -101,6 +147,7 @@ static class ChatTests
         public string Nonce="", Challenge="", Subject="owner", Input="";
         public bool Revoked, Truncate, Consent=true;
         public int Exchanges, Refreshes, Requests;
+        public HttpResponseMessage? Reply;
         public HttpClient CreateClient(string name) => new(this,false);
         static HttpResponseMessage Json(object data) => new(HttpStatusCode.OK){Content=JsonContent.Create(data)};
         protected override void Dispose(bool disposing){if(disposing)rsa.Dispose();base.Dispose(disposing);}
@@ -146,7 +193,10 @@ static class ChatTests
                 return Json(new {models=new[]{new {slug="hidden",visibility="hide",display_name="Hidden"},
                     new {slug="model",visibility="list",display_name="Demo"}}});
             Check(url=="https://api.openai.com/v1/responses" && req.Method==HttpMethod.Post);
+            Check(req.Headers.Accept.Any(h=>h.MediaType=="text/event-stream") &&
+                req.Content!.Headers.ContentLength==Encoding.UTF8.GetByteCount(body));
             Requests++;
+            if(Reply!=null)return Reply;
             var json=JsonSerializer.Deserialize<JsonElement>(body);
             Check(!json.GetProperty("store").GetBoolean() && json.GetProperty("stream").GetBoolean());
             Check(json.GetProperty("model").GetString()=="model" && !body.Contains("grant-secret"));
