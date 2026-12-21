@@ -112,11 +112,14 @@ async function verify(browser) {
   const daily=summary.locator('.day-values dd');
   assert.deepEqual(await daily.allTextContents(),['501','122','246','90','0','—']);
   await summary.getByRole('button',{name:'90 дней'}).click();
+  await summary.locator('.series button').nth(89).waitFor();
   assert.equal(await summary.locator('.series button').count(),90);
   await summary.locator('.series button[title$="· 876"]').click();
-  await metric('876');
+  await summary.locator('.day-values').getByText('876',{exact:true}).waitFor();
   await page.getByLabel('Показатель графика').selectOption('views');
   await summary.locator('.series button[title$="· 122"]').click();
+  await summary.locator('.day-values').getByText('122',{exact:true}).waitFor();
+  await page.waitForFunction(day=>document.querySelector('select[aria-label="День отчёта ВК"]').value===day,vkDate(1));
   assert.equal(await page.getByLabel('День отчёта ВК').inputValue(),vkDate(1));
   await page.getByLabel('День отчёта ВК').selectOption(vkDate(2));
   await summary.getByText('+2',{exact:true}).waitFor();
