@@ -93,6 +93,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await store.Database.EnsureCreatedAsync();
     await VkSchema.Upgrade(store);
     await WritingProfiles.Upgrade(store);
+    await VkHistory.Upgrade(store);
 }
 
 app.Use(async (http, next) =>
@@ -156,7 +157,9 @@ groups.MapGet("", async (Guid id, Store db, CancellationToken ct) =>
         .OrderBy(p => p.PlannedAt).ToListAsync(ct);
     var checks = await db.Checks.AsNoTracking().Where(x => x.CommunityId == id)
         .OrderByDescending(x => x.CreatedAt).Take(20).ToListAsync(ct);
-    return Results.Ok(new {community, posts, checks});
+    var history = community.VkId is long vkId && community.Vk != null
+        ? await VkHistory.Read(db,id,vkId,ct) : Array.Empty<VkDay>();
+    return Results.Ok(new {community, posts, checks, history});
 });
 groups.MapPost("/posts", async (Guid id, CreatePost input, Store db, CancellationToken ct) =>
 {

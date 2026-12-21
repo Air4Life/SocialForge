@@ -1,0 +1,67 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+
+static class PartnerTests
+{
+    sealed class Fixture : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content=new StringContent("""
+                    {"response":[
+                      {"period_from":1797541200,"period_to":1797627600,"owner":{"subscribers":0}},
+                      {"period_from":1797627600,"period_to":1797714000,"owner":{
+                        "reach":{"all":7,"subscribers":1,"viral":6},"views":{"all":122,"subscribers":103,"viral":19},
+                        "subscribers":1,"visitors":4,"subscribe_action":1,"unsubscribe_action":0},
+                        "posts":{"likes":2,"comments":0,"shares":0,"hides":0,"views":{"all":122},"other":"never-save"},
+                        "clips":{"reach":{"all":0}},"videos":{"likes":0},"stories":{"shares":0}},
+                      {"period_from":1797714000,"period_to":1797800400,"owner":{
+                        "reach":{"all":1,"subscribers":1,"viral":0},"views":{"all":4,"viral":0},
+                        "subscribers":1,"visitors":1}}
+                    ]}
+                    """,Encoding.UTF8,"application/json")
+            });
+    }
+
+    static void Check(bool ok)
+    {
+        if (!ok) throw new Exception("Unexpected VK daily history");
+    }
+
+    public static async Task Run(Store db)
+    {
+        using var http=new HttpClient(new Fixture());
+        var client=new VkClient(http);
+        var data=await client.Stats(new("stub","test",false),12345,new(2026,12,18),new(2026,12,20),
+            DateTimeOffset.FromUnixTimeSeconds(1797800400),default);
+        Check(data.Length==3 && data[2].Date.Day==18 && data[2].Subscribers==0 && data[2].Reach==null);
+        Check(data[1] is {Reach:7, ReachViral:6, Views:122, ViewsSubscribers:103, Visitors:4, Subscribed:1, Unsubscribed:0});
+        Check(data[0] is {Reach:1, ReachViral:0, Views:4, Subscribers:1, Subscribed:null, Unsubscribed:null});
+        Check(data[1].Content is {Count:4} parts && parts["posts"].Likes==2 && parts["clips"].Views==null);
+
+        var now=DateTime.UtcNow;
+        var legacy=new Community {Name="Migration", VkId=67890, Vk=new VkSnapshot(
+            new(67890,"Migration",null,null,null),false,now,[],
+            [new(new DateTime(2026,12,18,21,0,0,DateTimeKind.Utc),17,null,0,null)],
+            null,null,null,now,EnteredDays:[new(now.Date,8,null,1,0)])};
+        db.Add(legacy);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        await VkHistory.Upgrade(db);
+        await VkHistory.Upgrade(db);
+        var rows=await db.VkReports.Where(x=>x.CommunityId==legacy.Id).ToArrayAsync();
+        Check(rows.Length==2 && rows.Single(x=>x.Source=="legacy").Day==new DateOnly(2026,12,19));
+        Check(rows.Single(x=>x.Source=="manual").Subscribed==1);
+        await VkHistory.StoreDays(db,legacy.Id,67890,"partner",data,now,default);
+        await db.SaveChangesAsync();
+        var record=await db.VkReports.AsNoTracking().SingleAsync(x=>x.Source=="partner" && x.Day==new DateOnly(2026,12,19));
+        Check(record.Content!=null && !record.Content.Contains("never-save") &&
+            JsonSerializer.Deserialize<Dictionary<string,VkContent>>(record.Content)!["posts"].Likes==2);
+        Check((await VkHistory.Read(db,legacy.Id,12345,default)).Length==0);
+        await db.Communities.Where(c=>c.Id==legacy.Id).ExecuteDeleteAsync();
+        db.ChangeTracker.Clear();
+        Console.WriteLine("PASS: VK sparse daily counters, Moscow dates, four content types, migration and isolation");
+    }
+}

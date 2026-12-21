@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
 {
     public DbSet<Community> Communities => Set<Community>();
+    public DbSet<VkDailyReport> VkReports => Set<VkDailyReport>();
     public DbSet<VkGrant> VkGrants => Set<VkGrant>();
     public DbSet<Post> Posts => Set<Post>();
     public DbSet<PlanCheck> Checks => Set<PlanCheck>();
@@ -28,6 +29,10 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
         b.Entity<Community>().HasIndex(x => x.NextCheck);
         b.Entity<Post>().HasOne<Community>().WithMany().HasForeignKey(x => x.CommunityId);
         b.Entity<Post>().HasIndex(x => new { x.CommunityId, x.PlannedAt });
+        var reports = b.Entity<VkDailyReport>();
+        reports.HasKey(x => new { x.CommunityId, x.VkId, x.Day, x.Source });
+        reports.HasOne<Community>().WithMany().HasForeignKey(x => x.CommunityId);
+        reports.Property(x => x.Content).HasColumnType("jsonb");
         b.Entity<VkGrant>().Property(x => x.Id).ValueGeneratedNever();
         b.Entity<Post>().Property(x => x.Delivery).IsConcurrencyToken();
         b.Entity<Post>().Property(x => x.State).IsConcurrencyToken();
@@ -53,7 +58,7 @@ public sealed class Community
         get
         {
             var snapshot = VkData is null ? null : JsonSerializer.Deserialize<VkSnapshot>(VkData);
-            // Older ID-based links stored a local hint before ever requesting stats.get.
+            // Older ID-based links stored a local hint before requesting reports.
             return snapshot is { StatsError: "Для статистики подключите группу из списка управляемых." }
                 ? snapshot with { StatsError = "Нажмите «Обновить», чтобы запросить отчёты по дням." }
                 : snapshot;

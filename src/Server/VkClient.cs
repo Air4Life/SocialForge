@@ -2,10 +2,15 @@ using System.Text.Json;
 
 public record VkGroup(long Id, string Name, string? Photo, long? Members, string? Description);
 public record WallEntry(long Id, string Text, DateTime Date, long? Views, long? Likes, long? Comments, long? Shares);
-public record VkDay(DateTime Date, long? Reach, long? Visitors, long? Subscribed, long? Unsubscribed);
+public record VkAudience(long? All, long? Subscribers, long? Viral);
+public record VkContent(VkAudience? Reach, VkAudience? Views, long? Likes, long? Comments, long? Shares, long? Hides);
+public record VkDay(DateTime Date, long? Reach, long? Visitors, long? Subscribed, long? Unsubscribed,
+    long? Subscribers = null, long? Views = null, long? ReachSubscribers = null, long? ReachViral = null,
+    long? ViewsSubscribers = null, long? ViewsViral = null, Dictionary<string,VkContent>? Content = null);
 public record VkSnapshot(VkGroup Group, bool Managed, DateTime Updated, WallEntry[] Posts, VkDay[] Days,
     string? WallError, string? StatsError, DateTime? WallUpdated, DateTime? StatsUpdated, bool GroupKey = false,
-    bool StatsKey = false, VkDay[]? EnteredDays = null);
+    bool StatsKey = false, VkDay[]? EnteredDays = null, bool StatsGroupKey = false,
+    bool HistoryLoaded = false);
 
 internal static class JsonFields
 {
@@ -78,7 +83,7 @@ public sealed class VkClient(HttpClient http)
         var retries = method switch
         {
             "groups.getTokenPermissions" or "groups.getById" => 2,
-            "groups.get" or "stats.get" or "wall.get" => 1,
+            "groups.get" or StatsMethod or "wall.get" => 1,
             _ => 0
         };
         for (var attempt=0; ; attempt++)
@@ -106,8 +111,8 @@ public sealed class VkClient(HttpClient http)
                 5 or 27 or 28 => "Проверьте токен или повторите подключение.",
                 6 or 9 or 29 => "Лимит запросов. Повторите позже.",
                 1051 when method=="groups.get" => "Список групп недоступен для этого типа профиля. Добавьте группу по числовому ID.",
-                1051 when method=="stats.get" => "Отчёты по дням недоступны для этого типа профиля.",
-                7 or 15 when method=="stats.get" => "ВК ограничил доступ к отчётам. Проверьте права приложения на статистику и доступ пользователя к статистике группы.",
+                1051 when method==StatsMethod => "Отчёты по дням недоступны для этого типа профиля.",
+                7 or 15 when method==StatsMethod => "ВК ограничил доступ к отчётам. Проверьте права приложения на статистику и доступ пользователя к статистике группы.",
                 1051 => "Метод недоступен для этого типа профиля.",
                 7 or 15 or 20 or 200 or 214 => "Доступ ограничен. Проверьте права приложения и роль в группе.",
                 100 => "Проверьте номер сообщества и параметры.",
@@ -171,10 +176,15 @@ public sealed class VkClient(HttpClient http)
         if (grants.Field("permissions").ValueKind != JsonValueKind.Array ||
             !grants.Field("permissions").Items().Any(p => p.Str("name")=="wall" || p.ToString()=="wall"))
             throw new VkFailure("ВК не подтвердил право «Стена» для ключа сообщества.");
+        await VerifyGroupIdentity(key,id,ct);
+    }
+
+    public async Task VerifyGroupIdentity(VkAccess key, long id, CancellationToken ct)
+    {
         var data = await Call(key,"groups.getById",new(),ct);
         var groups = data.ValueKind == JsonValueKind.Array ? data : data.Field("groups");
         if (groups.ValueKind != JsonValueKind.Array || groups.GetArrayLength()!=1 || groups[0].Num("id")!=id)
-            throw new VkFailure("ВК не подтвердил совпадение ключа и ID группы. Отправка запрещена.");
+            throw new VkFailure("ВК не подтвердил совпадение ключа и ID группы.");
     }
 
     public async Task<WallEntry[]> Wall(VkAccess access,long id,CancellationToken ct)
@@ -189,17 +199,52 @@ public sealed class VkClient(HttpClient http)
                 x.Field("comments").Num("count"),x.Field("reposts").Num("count"))).ToArray();
     }
 
-    public async Task<VkDay[]> Stats(VkAccess access,long id,CancellationToken ct)
+    const string StatsMethod = "partnerStats.getGeneralStatsByPeriod";
+    public static readonly TimeSpan Moscow = TimeSpan.FromHours(3);
+
+    // VK buckets are Moscow calendar dates. The query ends before the next midnight.
+    public async Task<VkDay[]> Stats(VkAccess access, long id, DateOnly from, DateOnly through,
+        DateTimeOffset now, CancellationToken ct)
     {
-        var data = await Call(access,"stats.get",new()
+        static long Midnight(DateOnly day) =>
+            new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), Moscow).ToUnixTimeSeconds();
+        var data = await Call(access,StatsMethod,new()
         {
-            ["group_id"]=id.ToString(), ["interval"]="day", ["intervals_count"]="7",
-            ["stats_groups"]="reach,visitors,activity"
+            ["owner_id"]=(-id).ToString(), ["interval"]="day",
+            ["timestamp_from"]=Midnight(from).ToString(),
+            ["timestamp_to"]=Math.Min(now.ToUnixTimeSeconds(), Midnight(through.AddDays(1))-1).ToString()
         },ct);
-        return data.Items().Select(x=>new VkDay(x.Utc("period_from"), x.Field("reach").Num("reach"),
-            x.Field("visitors").Num("visitors"), x.Field("activity").Num("subscribed"),
-            x.Field("activity").Num("unsubscribed"))).OrderByDescending(x=>x.Date).Take(7).ToArray();
+        // Leave fields and filters unset to include visitors, subscribers and all four content types.
+        if (data.ValueKind == JsonValueKind.Object)
+            foreach (var field in new[]{"items","stats","periods","data"})
+                if (data.Field(field).ValueKind == JsonValueKind.Array) { data=data.Field(field); break; }
+        var days = new Dictionary<DateOnly,VkDay>();
+        foreach (var row in data.Items())
+        {
+            var date = DateOnly.FromDateTime(row.Utc("period_from").Add(Moscow));
+            if (date < from || date > through) continue;
+            var owner = row.Field("owner");
+            var reach = Audience(owner.Field("reach"));
+            var views = Audience(owner.Field("views"));
+            var content = new Dictionary<string,VkContent>();
+            foreach (var name in new[]{"posts","clips","videos","stories"})
+            {
+                var part = row.Field(name);
+                if (part.ValueKind == JsonValueKind.Object)
+                    content[name] = new(Audience(part.Field("reach")), Audience(part.Field("views")),
+                        part.Num("likes"),part.Num("comments"),part.Num("shares"),part.Num("hides"));
+            }
+            if (owner.ValueKind != JsonValueKind.Object && content.Count == 0) continue;
+            days[date] = new(date.ToDateTime(TimeOnly.MinValue,DateTimeKind.Utc),
+                reach?.All, owner.Num("visitors"), owner.Num("subscribe_action"), owner.Num("unsubscribe_action"),
+                owner.Num("subscribers"), views?.All, reach?.Subscribers, reach?.Viral,
+                views?.Subscribers, views?.Viral, content);
+        }
+        return days.Values.OrderByDescending(d=>d.Date).ToArray();
     }
+
+    static VkAudience? Audience(JsonElement metric) => metric.ValueKind == JsonValueKind.Object
+        ? new(metric.Num("all"),metric.Num("subscribers"),metric.Num("viral")) : null;
 
     public async Task<long> Publish(VkAccess access, long id, Post post)
     {

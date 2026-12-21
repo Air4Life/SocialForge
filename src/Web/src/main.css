@@ -244,3 +244,34 @@ a:hover{text-decoration:underline}
 .vk-notice{display:grid;gap:9px;justify-items:start;padding:16px;border-radius:12px;background:var(--hover);font-size:14px}
 .vk-notice p{color:var(--sub)}
 .vk-notice code{background:var(--paper);padding:7px 10px;border-radius:6px}
+.goal progress{display:block;width:100%;height:7px;margin:12px 0 4px;accent-color:#008366;border:0;border-radius:8px;overflow:hidden;background:#fff9}
+.goal progress::-webkit-progress-bar{background:#fff9}
+.goal progress::-webkit-progress-value{background:#008366;border-radius:8px}
+.progress-label{font-weight:600;font-size:13px}
+.daily-stats select{width:auto;font-size:14px;border-color:var(--edge);padding:6px 8px;font-weight:600}
+.daily-stats .positive,.trend sf-icon{color:var(--accent)}
+.wall-summary.day-values{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.day-values dd{font-size:22px}
+.trend{padding-top:16px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.trend .line.start{gap:9px;font-size:15px}
+.range{display:flex;border:1px solid var(--edge);border-radius:10px;padding:3px}
+.range button{padding:6px 10px;font-size:13px;color:var(--sub);border-radius:7px}
+.range button[aria-pressed=true]{background:var(--soft);color:var(--accent)}
+.trend-plot{display:flex;gap:12px;height:112px}
+.axis{display:flex;flex-direction:column;justify-content:space-between;text-align:right}
+.trend small{font-size:12px}
+.series{flex:1;display:flex;min-width:0;background:repeating-linear-gradient(0deg,var(--edge) 0 1px,transparent 1px 28px)}
+.series button{height:100%;flex:1 1 0;align-items:flex-end;border-radius:5px}
+.series button:not(:disabled):hover,.series button[aria-pressed=true]{background:var(--soft)}
+.series i{width:50%;max-width:38px;min-height:3px;display:block;background:#48baa0;border-radius:4px 4px 0 0}
+.series button[aria-pressed=true] i,.series button:hover i{background:var(--accent)}
+.series i.zero{min-height:2px}
+.series.dense i{width:78%;border-radius:2px 2px 0 0}
+@media(max-width:1050px){.wall-summary.day-values{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:570px){
+  .wall-summary.day-values{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .day-values dd{font-size:20px}
+  .trend sf-icon{display:none}
+  .trend-plot{gap:6px}
+  .goal:has(progress) .mountains{height:35%}
+}

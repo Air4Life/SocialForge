@@ -34,6 +34,7 @@ db.ChangeTracker.Clear();
 // Reproduce the published pre-VK schema with a saved plan.
 await db.Database.ExecuteSqlRawAsync("""
     DROP TABLE "VkGrants";
+    DROP TABLE "VkReports";
     ALTER TABLE "Communities" DROP COLUMN "VkBinding", DROP COLUMN "VkMode", DROP COLUMN "VkData",
         DROP COLUMN "NextSync", DROP COLUMN "VkError", DROP COLUMN "WritingJson";
     ALTER TABLE "Posts" DROP COLUMN "Delivery", DROP COLUMN "WallId", DROP COLUMN "DeliveryError";
@@ -42,6 +43,7 @@ await VkSchema.Upgrade(db);
 await VkSchema.Upgrade(db);
 await WritingProfiles.Upgrade(db);
 await WritingProfiles.Upgrade(db);
+await PartnerTests.Run(db);
 await WritingTests.Run(db);
 c = await db.Communities.SingleAsync();
 post = await db.Posts.SingleAsync();
@@ -72,8 +74,11 @@ Require(handler.Refreshes==1 && before!=(await db.VkGrants.SingleAsync()).Encryp
 await Reject(()=>service.Link(new(888,c.Id,true),ct));
 Require(await service.Link(new(12345,c.Id,true),ct)==c.Id);
 Require(c.Vk!.Group.Members==500 && c.Vk.Group.Photo!=null && c.Vk.Posts.Single().Likes==3 && c.Vk.Days.Single().Reach==234);
+Require(c.Vk.HistoryLoaded && handler.Spans.SequenceEqual(new[]{28,28,28,6}));
+Require(await db.VkReports.CountAsync(x=>x.CommunityId==c.Id)==1);
 handler.DenyStats=true;
 await service.Sync(c.Id,ct);
+Require(handler.Spans.Last()==3);
 Require(c.Vk!.StatsError!.Contains("1051") && c.Vk.Days.Length==1 && !c.VkData!.Contains("test-token"));
 await Reject(()=>service.Deliver(c.Id,post.Id,new("publish",99),ct));
 await Reject(()=>service.Deliver(c.Id,post.Id,new("queue",12345),ct));
@@ -146,7 +151,7 @@ await service.Link(new(12345,c.Id,false),ct);
 Require(c.Vk?.Managed==false && !c.Vk.GroupKey && c.Vk.Group.Members==500 && await db.VkGrants.AnyAsync());
 var denied=c.Vk!;
 Require(handler.StatsCalls==callsBeforeId+1 && denied.StatsError!.Contains("1051") && denied.StatsUpdated==null);
-Require(denied.Days.Length==0 && denied.Posts.Single().Likes==3 && c.VkError==null);
+Require(denied.Days.Single().Reach==234 && denied.Posts.Single().Likes==3 && c.VkError==null);
 await Reject(()=>service.Mode(c.Id,new("auto"),ct));
 // An existing ID link must recover in place even if groups.get still fails.
 c.Vk=denied with { StatsError="Для статистики подключите группу из списка управляемых." };
@@ -155,7 +160,7 @@ Require(c.Vk!.StatsError!.Contains("Обновить"));
 handler.DenyStats=false;
 await service.Sync(c.Id,ct);
 var synced=c.Vk!;
-Require(handler.StatsCalls==callsBeforeId+2 && !synced.Managed && synced.StatsError==null && synced.StatsUpdated!=null);
+Require(handler.StatsCalls==callsBeforeId+5 && !synced.Managed && synced.StatsError==null && synced.StatsUpdated!=null);
 Require(synced.Days.Single() is { Reach:234, Visitors:120, Subscribed:0, Unsubscribed:null });
 await Reject(()=>service.Mode(c.Id,new("auto"),ct));
 var dir=Directory.CreateTempSubdirectory();
@@ -199,12 +204,12 @@ try
     handler.DenyStats=true;
     await service.Sync(c.Id,ct);
     var saved=c.Vk!;
-    Require(handler.StatsCalls==callsBeforeId+3 && saved.StatsError!.Contains("1051") && saved.StatsUpdated==synced.StatsUpdated);
+    Require(handler.StatsCalls==callsBeforeId+6 && saved.StatsGroupKey && handler.LastGroupKey && saved.StatsError!.Contains("1051") && saved.StatsUpdated==synced.StatsUpdated);
     Require(saved.Days.Single()==synced.Days.Single() && saved.WallError==null && saved.Posts.Single().Likes==3);
     Require(!c.VkData!.Contains("test-token") && !saved.Managed && c.VkError==null);
     Console.WriteLine("PASS: ID link stats denied, successful in-place refresh, saved reports after denial with publishing key");
     Require(c.Vk!.GroupKey && !JsonSerializer.Serialize(c).Contains("fake-group-key") && handler.Sent==2);
-    var entered = new VkEnteredDay(12345,DateOnly.FromDateTime(DateTime.UtcNow),157,null,0,4);
+    var entered = new VkEnteredDay(12345,VkHistory.Today,157,null,0,4);
     await Reject(()=>service.SaveDay(c.Id,entered with { VkId=44 },ct));
     await Reject(()=>service.SaveDay(c.Id,entered with { Reach=-1 },ct));
     await service.SaveDay(c.Id,entered,ct);
@@ -219,7 +224,16 @@ try
     File.Delete(statsFile);
     await service.Sync(c.Id,ct);
     Require(!c.Vk!.StatsKey && c.Vk.StatsError!.Contains("1051") && c.Vk.Days.Single().Reach==492);
-    Console.WriteLine("PASS: per-group stats token isolation, manual values and cached VK reports after 1051");
+    Require(!await db.VkReports.AnyAsync(x=>x.CommunityId==c.Id && x.Source=="manual"));
+    handler.DenyStats=false;
+    c.VkMode="sync"; c.NextSync=DateTime.UtcNow.AddMinutes(-1);
+    await db.SaveChangesAsync();
+    await service.Tick(ct);
+    Require(c.NextSync>DateTime.UtcNow.AddMinutes(58) && c.Vk!.StatsGroupKey && handler.LastGroupKey &&
+        c.Vk.Days.Single().Reach==234 && c.Vk.StatsError==null);
+    Require(await db.VkReports.CountAsync(x=>x.CommunityId==c.Id)==1);
+    await service.Mode(c.Id,new("manual"),ct);
+    Console.WriteLine("PASS: grouped daily history, hourly sync, token isolation, manual values and saved reports after 1051");
     var manual=new Post {CommunityId=c.Id, Body="test", State="approved", PlannedAt=DateTime.UtcNow.AddHours(2)};
     db.Add(manual);
     await db.SaveChangesAsync();
@@ -300,6 +314,8 @@ sealed class FakeVk : HttpMessageHandler
 {
     public string Challenge="";
     public int Sent, Refreshes, StatsCalls, PermissionFailures;
+    public List<int> Spans=new();
+    public bool LastGroupKey;
     public bool DenyStats,Timeout,DenyList,NoWall;
     public long KeyId;
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
@@ -318,11 +334,25 @@ sealed class FakeVk : HttpMessageHandler
                 user_id=77,state=form["state"].ToString(),scope="groups"});
         }
         if (uri.Host!="api.vk.com") throw new Exception("Unexpected destination");
-        if (form["access_token"]=="stats-only")
+        if (uri.AbsolutePath=="/method/partnerStats.getGeneralStatsByPeriod")
         {
-            if (uri.AbsolutePath!="/method/stats.get" || form["group_id"]!="12345")
-                throw new Exception("Unexpected use of stats token");
-            return Ok(new {response=new[]{new {period_from=1700000000,reach=new {reach=492}}}});
+            StatsCalls++;
+            var token=form["access_token"].ToString();
+            LastGroupKey=token=="fake-group-key";
+            if (token is not ("test-token" or "fake-group-key" or "stats-only") ||
+                form["owner_id"]!="-12345" || form["interval"]!="day" ||
+                form.ContainsKey("filters") || form.ContainsKey("fields") || form["v"]!="5.199")
+                throw new Exception("Invalid stats request");
+            long start=long.Parse(form["timestamp_from"].ToString()), end=long.Parse(form["timestamp_to"].ToString());
+            var days=(int)((end-start)/86400)+1;
+            if ((start+10800)%86400!=0 || days>28 || end<start)
+                throw new Exception("Invalid daily boundaries");
+            Spans.Add(days);
+            if (DenyStats && token!="stats-only") return Ok(new {error=new {error_code=1051,error_msg="test-token"}});
+            var yesterday=new DateTimeOffset(VkHistory.Today.AddDays(-1).ToDateTime(TimeOnly.MinValue),VkClient.Moscow).ToUnixTimeSeconds();
+            if (yesterday<start || yesterday>end) return Ok(new {response=Array.Empty<object>()});
+            return Ok(new {response=new[]{new {period_from=yesterday,owner=new {
+                reach=new {all=token=="stats-only"?492:234},visitors=120,subscribe_action=0}}}});
         }
         if (form["access_token"]=="fake-group-key")
         {
@@ -347,13 +377,6 @@ sealed class FakeVk : HttpMessageHandler
             case "/method/groups.get" when form["filter"]=="editor":return Ok(new { response=new {count=1,items=new[]{group}}});
             case "/method/groups.getById":return Ok(new {response=new {groups=new[]{group}}});
             case "/method/wall.get":return Ok(new {response=new {items=new[]{new {owner_id=-12345,id=1,date=1700000000,likes=new {count=3}}}}});
-            case "/method/stats.get":
-                StatsCalls++;
-                if (form["group_id"]!="12345" || form["interval"]!="day" || form["intervals_count"]!="7")
-                    throw new Exception("Invalid stats request");
-                if (DenyStats) return Ok(new {error=new {error_code=1051,error_msg="test-token"}});
-                return Ok(new {response=new[]{new {period_from=1700000000,reach=new {reach=234},
-                    visitors=new {visitors=120},activity=new {subscribed=0}}}});
             case "/method/wall.post" when form["owner_id"]=="-12345" && form["from_group"]=="1"
                 && form["message"]=="test" && form["guid"].ToString().Length==32:
                 Sent++;

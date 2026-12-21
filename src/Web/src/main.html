@@ -189,7 +189,7 @@
                   <div class="vk-notice">
                     @if(v.groupKey){
                       <strong>Проверен ключ группы №{{v.group.id}}</strong>
-                      <p>Ключ используется только для отправки текста. Решение о публикации принимает ВК.</p>
+                      <p>Ключ позволяет отправлять текст и получать статистику сообщества.</p>
                       <button class="text" (click)="setGroupKey(false)" [disabled]="busy()">Отключить отправку по ключу</button>
                     } @else {
                       <strong>Публикация по ключу сообщества</strong>
@@ -242,27 +242,31 @@
                 }
                 <div class="item">
                   <h2>Статистика ВК по дням</h2>
-                  @if(v.statsUpdated){<small>До 7 дней · {{v.statsError || p.community.vkError ? 'сохранено' : 'обновлено'}} {{v.statsUpdated | date:'dd.MM HH:mm'}}</small>}
+                  @if(v.statsUpdated){<small>Последние отчёты · МСК · {{v.statsError || p.community.vkError ? 'сохранено' : 'обновлено'}} {{v.statsUpdated | date:'dd.MM HH:mm'}}</small>}
+                  @if(v.statsGroupKey){<small>Статистика по ключу сообщества</small>}
                   @if(v.statsKey){<small>Отдельный пользовательский токен для отчётов</small>}
                   @if(v.statsError){<p role="status" class="vk-notice">{{v.statsError}}</p>}
                   @if(v.statsError && vkStatus()?.kind!=='service'){
                     <details class="stats-help">
                       <summary>Как получить отчёты</summary>
-                      <p>Для автоматической загрузки нужен пользовательский доступ к stats.get. Ключ публикации сообщества для этого не подходит.</p>
+                      <p>Для дневных отчётов через partnerStats сохраните ключ сообщества на сервере и нажмите «Обновить». Включать отправку постов для этого не требуется.</p>
+                      <code>bash ops/vk-key.sh {{v.group.id}}</code>
+                      <p>Если ключ уже есть, проверьте его доступность командой <code>bash ops/vk-key.sh --check {{v.group.id}}</code>.</p>
                       @if(v.statsError.includes('1051') && !v.statsKey && vkStatus()?.appId){
                         <p>Уточните у <a href="https://dev.vk.com/ru/support" target="_blank" rel="noopener noreferrer">поддержки ВК ↗</a>, доступен ли метод вашему приложению. Скопируйте обращение без ключей и паролей.</p>
                         <label>Текст обращения в поддержку ВК
                           <textarea readonly rows="6" #support [value]="statsQuestion(v.group.id)" (focus)="support.select()"></textarea>
                         </label>
                       }
-                      <p>Если есть разрешённый ВК пользовательский токен с этим правом, сохраните его на сервере для этой группы и нажмите «Обновить».</p>
-                      <code>bash ops/vk-key.sh --stats {{v.group.id}}</code>
+                      <p>Отдельный пользовательский токен отчётов имеет приоритет, если он сохранён. Для проверки этого файла выполните команду ниже.</p>
+                      <code>bash ops/vk-key.sh --check --stats {{v.group.id}}</code>
                       <p>Также можно внести показатели вручную за выбранный день на «Обзоре».</p>
                     </details>
                   }
                 </div>
                 @for(day of v.days;track day.date){
                   <div class="item"><strong>{{day.date | date:'dd.MM.yyyy':'UTC'}}</strong>
+                    <small>Подписчики {{day.subscribers??'—'}} · Просмотры {{day.views??'—'}}</small>
                     <small>Охват {{day.reach??'—'}} · Посетители {{day.visitors??'—'}}</small>
                     <small>Подписались {{day.subscribed??'—'}} · Ушли {{day.unsubscribed??'—'}}</small>
                   </div>
@@ -358,6 +362,7 @@
                   <div class="item vk-row">
                     <div>
                       <strong>Записей со стены · {{v.posts.length}}</strong>
+                      <small>За всё время этих записей</small>
                       @if(v.wallUpdated){<small>{{v.wallError || p.community.vkError ? 'Сохранено' : 'Обновлено'}} {{v.wallUpdated | date:'dd.MM HH:mm'}}</small>}
                     </div>
                     <ng-container [ngTemplateOutlet]="wallCounters"/>
@@ -366,25 +371,66 @@
                   <p class="item muted">{{v.wallError ? 'Не удалось загрузить записи со стены.' : 'На стене пока нет записей.'}}</p>
                 }
                 @if(report(); as day){
-                  <div class="item vk-row">
-                    <div>
-                      <select aria-label="День отчёта ВК" [ngModel]="day.date" (ngModelChange)="reportDate.set($event)">
-                        @for(option of reportDates();track option){
-                          <option [value]="option">За {{option | date:'dd.MM.yyyy'}}</option>
+                  <div class="item daily-stats">
+                    <div class="line">
+                      <div class="line start">
+                        <select aria-label="День отчёта ВК" [ngModel]="day.date" (ngModelChange)="reportDate.set($event)">
+                          @for(option of reportDates();track option){
+                            <option [value]="option">За {{option | date:'dd.MM.yyyy'}} · МСК</option>
+                          }
+                        </select>
+                        @if(day.source==='vk'){
+                          @if(v.statsUpdated){<small>{{v.statsError || p.community.vkError ? 'Сохранено' : 'Обновлено'}} {{v.statsUpdated | date:'dd.MM HH:mm'}}</small>}
+                        } @else {
+                          <small>{{day.source==='manual'?'Внесено вручную':'Нет данных за день'}}</small>
+                          <button class="text" [disabled]="busy()" (click)="editDay(dayDialog)">{{day.source==='manual'?'Изменить показатели':'Внести вручную'}}</button>
                         }
-                      </select>
-                      @if(day.source==='vk'){
-                        @if(v.statsUpdated){<small>{{v.statsError || p.community.vkError ? 'Сохранено' : 'Обновлено'}} {{v.statsUpdated | date:'dd.MM HH:mm'}}</small>}
-                      } @else {
-                        <small>{{day.source==='manual'?'Внесено вручную':'Нет данных за день'}}</small>
-                        <button class="text" [disabled]="busy()" (click)="editDay(dayDialog)">{{day.source==='manual'?'Изменить показатели':'Внести вручную'}}</button>
-                      }
+                      </div>
+                      <small>Прирост за день <b [class.positive]="(day.growth??0)>0">{{(day.growth??0)>0?'+':''}}{{number(day.growth)}}</b></small>
                     </div>
-                    <dl class="wall-summary">
-                      @for(field of dailyFields;track field.key){
+                    <dl class="wall-summary day-values">
+                      @for(field of indicators;track field.key){
                         <div><dt>{{field.label}}</dt><dd>{{number(day[field.key])}}</dd></div>
                       }
                     </dl>
+                    @if(reports().size){
+                      <div class="trend">
+                        <div class="line">
+                          <div class="line start">
+                            <sf-icon name="chart"/><strong>Динамика</strong>
+                            <select aria-label="Показатель графика" [ngModel]="trendMetric()" (ngModelChange)="trendMetric.set($event)">
+                              @for(field of indicators;track field.key){
+                                <option [value]="field.key">{{field.label}}</option>
+                              }
+                            </select>
+                          </div>
+                          <div class="range" role="group" aria-label="Период графика">
+                            @for(n of [7,30,90];track n){
+                              <button [attr.aria-pressed]="trendPeriod()===n" (click)="trendPeriod.set(n)">{{n}} дней</button>
+                            }
+                          </div>
+                        </div>
+                        @if(trend();as series){
+                          @if(series.hasValues){
+                            <div class="trend-plot">
+                              <div class="axis"><small>{{number(series.max)}}</small>@if(series.max>0){<small>0</small>}</div>
+                              <div class="series" [class.dense]="trendPeriod()>7">
+                                @for(point of series.days;track point.date){
+                                  <button [disabled]="!reports().has(point.date)" [attr.aria-label]="point.title"
+                                    [attr.aria-pressed]="point.date===day.date" [title]="point.title"
+                                    (click)="reportDate.set(point.date)">
+                                    @if(point.value!=null){
+                                      <i [style.height.%]="100*point.value/(series.max||1)" [class.zero]="point.value===0"></i>
+                                    }
+                                  </button>
+                                }
+                              </div>
+                            </div>
+                            <div class="line ticks"><small>{{series.days[0].label}}</small><small>Дни по Москве</small><small>{{series.days[series.days.length-1].label}}</small></div>
+                          } @else {<small>Нет данных ВК по выбранному показателю за этот период.</small>}
+                        }
+                      </div>
+                    }
                   </div>
                 }
                 @if(p.community.vkError || v.wallError || v.statsError){
@@ -416,6 +462,10 @@
               <section class="panel goal"><h2>Цель сообщества</h2>
                 <strong>{{number(p.community.goal)}}</strong>подписчиков
                 @if(p.community.vk; as v){<button class="vk-count" (click)="connectPage()">Сейчас {{v.group.members??'—'}} ↗</button>}
+                @if(goalProgress()!==null){
+                  <progress aria-label="Прогресс цели" max="100" [value]="goalProgress()??0"></progress>
+                  <span class="progress-label">{{(goalProgress()??0).toLocaleString('ru-RU',{maximumFractionDigits:2})}}% цели</span>
+                }
                 <img src="goal.svg" class="mountains" alt="">
               </section>
             </div>

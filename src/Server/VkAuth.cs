@@ -173,7 +173,9 @@ public sealed class VkAuth(IConfiguration config)
 
     public Task<VkAccess?> StatsKey(long id, CancellationToken ct) => ReadKey(id,true,ct);
 
-    private async Task<VkAccess?> ReadKey(long id, bool stats, CancellationToken ct)
+    public Task<VkAccess?> OptionalGroupKey(long id, CancellationToken ct) => ReadKey(id,false,ct,optional:true);
+
+    private async Task<VkAccess?> ReadKey(long id, bool stats, CancellationToken ct, bool optional=false)
     {
         if (id <= 0 || Kind == "service") throw new VkFailure("Подключите аккаунт ВК.");
         var dir = config["VK_GROUP_KEY_DIR"] ?? "/run/socialforge/vk";
@@ -198,8 +200,8 @@ public sealed class VkAuth(IConfiguration config)
                 throw LocalError($"В {file} ожидается один ключ без пробелов.");
             return stats ? new VkAccess(token, $"stats:{id}", true) : new VkAccess(token, $"community:{id}", false);
         }
-        catch (FileNotFoundException) when (stats) { return null; }
-        catch (DirectoryNotFoundException) when (stats) { return null; }
+        catch (FileNotFoundException) when (stats || optional) { return null; }
+        catch (DirectoryNotFoundException) when (stats || optional) { return null; }
         catch (DirectoryNotFoundException)
         {
             throw LocalError("Контейнер API не видит каталог ключей secrets/vk.");

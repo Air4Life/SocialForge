@@ -70,7 +70,7 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
             db.Communities.Add(c);
         }
         c.VkId = input.VkId;
-        c.Vk = snapshot;
+        c.Vk = await Reports(c.Id,snapshot,access,ct);
         c.VkBinding = access.Binding;
         c.VkMode = "manual";
         c.VkError = null;
@@ -83,29 +83,70 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
     {
         var profile = await client.Profile(access,id,ct);
         WallEntry[] posts = old?.Posts ?? [];
-        VkDay[] days = old?.Days ?? [];
         var wallUpdated = old?.WallUpdated;
-        var statsUpdated = old?.StatsUpdated;
-        string? wallError = null, statsError = null;
+        string? wallError = null;
         try { posts=await client.Wall(access,id,ct); wallUpdated=DateTime.UtcNow; }
         catch (VkFailure e) { wallError=e.Message; }
-        // A user may have access to stats.get even when groups.get is unavailable.
-        // Only the bound user credential is used here, never the publishing key.
-        var statsKey = false;
-        if (!access.ReadOnly)
+        return new(profile,managed,DateTime.UtcNow,posts,old?.Days??[],wallError,null,wallUpdated,old?.StatsUpdated,
+            old?.GroupKey ?? false,EnteredDays:old?.EnteredDays,HistoryLoaded:old?.HistoryLoaded ?? false);
+    }
+
+    private async Task<VkSnapshot> Reports(Guid communityId, VkSnapshot snapshot, VkAccess access, CancellationToken ct)
+    {
+        if (access.ReadOnly)
+            return snapshot with { StatsError="Сервисный ключ приложения не поддерживает дневные отчёты." };
+
+        long id=snapshot.Group.Id;
+        var now=DateTimeOffset.UtcNow;
+        var today=DateOnly.FromDateTime(now.ToOffset(VkClient.Moscow).DateTime);
+        var first=today.AddDays(1-VkHistory.Window);
+        if (snapshot.HistoryLoaded && snapshot.StatsUpdated is DateTime last)
         {
-            try
-            {
-                var separate = await auth.StatsKey(id,ct);
-                statsKey = separate != null;
-                days = await client.Stats(separate ?? access,id,ct);
-                statsUpdated = DateTime.UtcNow;
-            }
-            catch (VkFailure e) { statsError=e.Message; }
+            var elapsed=today.DayNumber-DateOnly.FromDateTime(last.Add(VkClient.Moscow)).DayNumber;
+            first=today.AddDays(-Math.Clamp(elapsed,2,VkHistory.Window-1));
         }
-        else statsError = "Для отчётов по дням нужен вход через VK ID или пользовательский токен. Сервисный ключ их не поддерживает.";
-        return new(profile,managed,DateTime.UtcNow,posts,days,wallError,statsError,wallUpdated,statsUpdated,
-            old?.GroupKey ?? false,statsKey,old?.EnteredDays);
+
+        bool separate=false, group=false;
+        string? error=null;
+        var received=new List<VkDay>();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            // A deliberately configured per-group reporting token remains an override.
+            var token=await auth.StatsKey(id,budget.Token);
+            separate=token!=null;
+            if (token==null)
+            {
+                token=await auth.OptionalGroupKey(id,budget.Token);
+                group=token!=null;
+                if (token!=null) await client.VerifyGroupIdentity(token,id,budget.Token);
+            }
+            // Newest first. 28 days fits even the shortest calendar month.
+            for (var end=today; end>=first; )
+            {
+                var start=end.AddDays(-27);
+                if (start<first) start=first;
+                var part=await client.Stats(token??access,id,start,end,now,budget.Token);
+                received.AddRange(part);
+                end=start.AddDays(-1);
+            }
+            if (received.Count==0) error="ВК не вернул дневных показателей за этот период.";
+        }
+        catch (VkFailure e) { error=e.Message; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        { error="Время загрузки истории ВК истекло. Повторите обновление."; }
+
+        var cached=await VkHistory.Read(db,communityId,id,ct);
+        var days=received.Select(d=>d with {Content=null}).Concat(cached).Concat(snapshot.Days)
+            .DistinctBy(d=>d.Date.Date).OrderByDescending(d=>d.Date).Take(7).ToArray();
+        await VkHistory.StoreDays(db,communityId,id,"partner",received.ToArray(),now.UtcDateTime,ct);
+        return snapshot with {
+            Days=days, EnteredDays=await VkHistory.Read(db,communityId,id,ct,manual:true),
+            StatsKey=separate, StatsGroupKey=group, StatsError=error,
+            StatsUpdated=received.Count>0 ? now.UtcDateTime : snapshot.StatsUpdated,
+            HistoryLoaded=error==null
+        };
     }
 
     public async Task SaveDay(Guid id, VkEnteredDay input, CancellationToken ct)
@@ -113,17 +154,27 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
         var c = await Find(id,ct);
         if (c.Vk is not { } snapshot || c.VkId!=input.VkId || snapshot.Group.Id!=input.VkId)
             throw new VkFailure("Проверьте подключение группы.");
-        var today=DateOnly.FromDateTime(DateTime.UtcNow);
-        // Allow the browser's calendar day to differ from UTC by one day.
-        if (input.Date<today.AddDays(-7) || input.Date>today.AddDays(1) ||
+        var today=VkHistory.Today;
+        if (input.Date<today.AddDays(-6) || input.Date>today ||
             new[]{input.Reach,input.Visitors,input.Subscribed,input.Unsubscribed}.Any(n=>n is <0 or >9007199254740991))
             throw new VkFailure("Проверьте дату и счётчики за последние семь дней.");
         var date=input.Date.ToDateTime(TimeOnly.MinValue,DateTimeKind.Utc);
-        if (snapshot.Days.Any(d=>d.Date.Date==date))
+        if (snapshot.Days.Any(d=>d.Date.Date==date) || await db.VkReports.AnyAsync(x=>
+            x.CommunityId==id && x.VkId==input.VkId && x.Source!="manual" && x.Day==input.Date,ct))
             throw new VkFailure("За этот день уже есть отчёт ВК. Обновите страницу.");
         var entered=(snapshot.EnteredDays ?? []).Where(d=>d.Date!=date).ToList();
         if ((input.Reach ?? input.Visitors ?? input.Subscribed ?? input.Unsubscribed) != null)
-            entered.Add(new(date,input.Reach,input.Visitors,input.Subscribed,input.Unsubscribed));
+        {
+            var day=new VkDay(date,input.Reach,input.Visitors,input.Subscribed,input.Unsubscribed);
+            entered.Add(day);
+            await VkHistory.StoreDays(db,id,input.VkId,"manual",[day],DateTime.UtcNow,ct);
+        }
+        else
+        {
+            var row=await db.VkReports.SingleOrDefaultAsync(x=>x.CommunityId==id && x.VkId==input.VkId &&
+                x.Source=="manual" && x.Day==input.Date,ct);
+            if (row!=null) db.VkReports.Remove(row);
+        }
         c.Vk=snapshot with { EnteredDays=entered.OrderByDescending(d=>d.Date).Take(7).ToArray() };
         await db.SaveChangesAsync(ct);
     }
@@ -134,7 +185,8 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
         try
         {
             var access = await Bound(c,ct);
-            c.Vk = await Snapshot(access,c.VkId!.Value,c.Vk!.Managed,c.Vk,ct);
+            var snapshot=await Snapshot(access,c.VkId!.Value,c.Vk!.Managed,c.Vk,ct);
+            c.Vk = await Reports(id,snapshot,access,ct);
             c.VkError = null;
         }
         catch (VkFailure e) { c.VkError=e.Message; }

@@ -4,6 +4,7 @@ const { chromium } = require('playwright-core');
 
 const now = new Date().toISOString();
 const plannedAt = new Date(Date.now() + 3600000).toISOString();
+const vkDate = offset=>new Date(Date.now()+10800000-offset*86400000).toISOString().slice(0,10);
 const vk = {
   group: {id: 12345, name: 'Demo', members: 500}, managed: false, groupKey: true,
   wallUpdated: now, statsUpdated: now, updated: now,
@@ -12,12 +13,12 @@ const vk = {
     {id: 2, date: now, views: null, likes: 7, comments: 0, shares: null}
   ],
   days: [
-    {date: '2026-01-12T00:00:00Z', reach: 246, visitors: 90, subscribed: 0, unsubscribed: null},
-    {date: '2026-01-11T00:00:00Z', reach: 187, visitors: 74, subscribed: 3, unsubscribed: 1}
+    {date: vkDate(1)+'T00:00:00Z', subscribers:501, views:122, reach: 246, visitors: 90, subscribed: 0, unsubscribed: null},
+    {date: vkDate(2)+'T00:00:00Z', subscribers:499, views:93, reach: 187, visitors: 74, subscribed: 3, unsubscribed: 1}
   ]
 };
 const community = {id: 'group', name: 'Demo', vkId: 12345, vk, goal: 10000, intervalHours: 0, vkMode: 'auto'};
-const plan = {community, checks: [], posts: ['queued', 'published', 'unknown', 'sending'].map(delivery=>({
+const plan = {community, history:[{date:vkDate(85)+'T00:00:00Z',reach:876,visitors:12,subscribed:null,unsubscribed:null}], checks: [], posts: ['queued', 'published', 'unknown', 'sending'].map(delivery=>({
   id: delivery, body: 'Post ' + delivery, plannedAt, delivery, state: 'approved', wallId: delivery === 'published' ? 321 : null
 }))};
 let deletes = 0, queuedTime = '';
@@ -72,7 +73,7 @@ async function verify(browser) {
     if (path === '/api/vk/status') return route.fulfill({json: {connected: true, kind: 'oauth', appId:'789', userId:321, scope:'groups'}});
     if (path === '/api/vk/group/sync' && req.method() === 'POST') {
       vk.posts[0].likes++;
-      vk.statsError = 'stats.get · ВК 1051';
+      vk.statsError = 'partnerStats.getGeneralStatsByPeriod · ВК 1051';
       return route.fulfill({status: 204});
     }
     if (path === '/api/vk/group/days' && req.method() === 'POST') {
@@ -105,14 +106,26 @@ async function verify(browser) {
   const metric = value=>summary.getByText(value, {exact: true}).waitFor();
   await metric('по 1 из 2');
   await metric('9');
-  await metric('246');
-  assert.equal(await summary.getByText('—', {exact: true}).count(), 2);
-  await page.getByLabel('День отчёта ВК').selectOption('2026-01-11');
+  await summary.locator('.day-values').getByText('246',{exact:true}).waitFor();
+  await metric('501');
+  await metric('122');
+  const daily=summary.locator('.day-values dd');
+  assert.deepEqual(await daily.allTextContents(),['501','122','246','90','0','—']);
+  await summary.getByRole('button',{name:'90 дней'}).click();
+  assert.equal(await summary.locator('.series button').count(),90);
+  await summary.locator('.series button[title$="· 876"]').click();
+  await metric('876');
+  await page.getByLabel('Показатель графика').selectOption('views');
+  await summary.locator('.series button[title$="· 122"]').click();
+  assert.equal(await page.getByLabel('День отчёта ВК').inputValue(),vkDate(1));
+  await page.getByLabel('День отчёта ВК').selectOption(vkDate(2));
+  await summary.getByText('+2',{exact:true}).waitFor();
+  console.log('PASS: daily VK totals, missing counters vs zero, historic dates, selectable trend');
   await metric('187');
   await page.getByRole('button', {name:'Обновить статистику ВК'}).click();
   await metric('10');
   await metric('187');
-  await summary.getByText('stats.get · ВК 1051').waitFor();
+  await summary.getByText('partnerStats.getGeneralStatsByPeriod · ВК 1051').waitFor();
   for (const width of [1440, 1011, 790, 390, 320]) {
     await page.setViewportSize({width, height: 880});
     assert(await summary.evaluate(el=>el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), width);
@@ -133,12 +146,12 @@ async function verify(browser) {
   assert.equal(deletes, 1);
   assert.equal(await page.locator('article').count(), 3);
   // Simulate a group with no accessible reports and a failed, overdue publication.
-  vk.days=[];
+  vk.days=[];plan.history=[];
   plan.posts=[{id:'missed',body:'Unsent',state:'approved',delivery:'failed',deliveryError:'groups.getById · HTTP 503.',
     plannedAt:new Date(Date.now()-60000).toISOString(),wallId:null}];
   await page.reload();
-  await summary.getByText('stats.get · ВК 1051').waitFor();
-  for (const label of ['Охват','Посетители','Подписки','Отписки']) await metric(label);
+  await summary.getByText('partnerStats.getGeneralStatsByPeriod · ВК 1051').waitFor();
+  for (const label of ['Охват','Посетители','Подписки','Отписки']) await summary.locator('.day-values').getByText(label,{exact:true}).waitFor();
   assert.equal(await page.getByLabel('День отчёта ВК').locator('option').count(),7);
   await page.getByLabel('День отчёта ВК').selectOption({index:1});
   await summary.getByText('Внести вручную').click();

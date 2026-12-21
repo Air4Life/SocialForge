@@ -16,12 +16,12 @@ interface VkStatus {
   scope:string; redirect:string|null; problem:string|null; appId:string|null;
 }
 interface VkGroup {id:number; name:string; members:number|null; photo:string|null; description:string|null}
-interface VkDay {date:string; reach:number|null; visitors:number|null; subscribed:number|null; unsubscribed:number|null}
+interface VkDay {date:string; views?:number|null; subscribers?:number|null; reach:number|null; visitors:number|null; subscribed:number|null; unsubscribed:number|null}
 interface VkSnapshot {
   group:VkGroup; managed:boolean; groupKey:boolean; updated:string; wallError:string|null; statsError:string|null;
   wallUpdated:string|null; statsUpdated:string|null;
   posts:{id:number; text:string; date:string; views:number|null; likes:number|null; comments:number|null; shares:number|null}[];
-  days:VkDay[]; enteredDays:VkDay[]|null; statsKey:boolean;
+  days:VkDay[]; enteredDays:VkDay[]|null; statsKey:boolean; statsGroupKey:boolean;
 }
 type VkMode = 'manual'|'sync'|'auto';
 interface Community {
@@ -35,7 +35,7 @@ interface Check {
   id:string; createdAt:string; finishedAt:string|null; scheduled:boolean;
   approved:number|null; waiting:number|null;
 }
-interface Plan {community:Community; posts:Post[]; checks:Check[]}
+interface Plan {history?:VkDay[]; community:Community; posts:Post[]; checks:Check[]}
 type Filter = 'all' | Post['state'];
 type Page = 'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
 
@@ -75,27 +75,52 @@ class Workspace {
     {key:'subscribed',label:'Подписки'}, {key:'unsubscribed',label:'Отписки'}
   ] as const;
   reportDate = signal<string|null>(null);
-  recentDates = computed(()=>Array.from({length:7},(_,index)=>{
-    const d=new Date(this.today());
-    d.setDate(d.getDate()-index);
-    return this.localStamp(d).slice(0,10);
-  }));
-  reportDates = computed(()=>{
-    const vk=this.plan()?.community.vk;
-    // Keep cached VK days selectable during an outage even if they are older.
-    return [...new Set([...this.recentDates(),...(vk?.days ?? []).map(d=>d.date.slice(0,10))])].sort().reverse();
+  // Report dates are Moscow calendar days, independent of the device's scheduling zone.
+  moscowToday=computed(()=>new Date(this.now()+3*3600000).toISOString().slice(0,10));
+  recentDates=computed(()=>Array.from({length:7},(_,i)=>
+    new Date(Date.parse(this.moscowToday())-i*86400000).toISOString().slice(0,10)));
+  reports=computed(()=>{
+    const plan=this.plan(),vk=plan?.community.vk;
+    const map=new Map<string,VkDay>();
+    for(const day of [...(vk?.days??[]),...(plan?.history??[])])map.set(day.date.slice(0,10),day);
+    return map;
   });
-  report = computed(()=>{
-    const vk=this.plan()?.community.vk;
-    const dates=this.reportDates();
-    const selected=this.reportDate();
-    const manual=(vk?.enteredDays ?? []).filter(d=>dates.includes(d.date.slice(0,10)));
-    const date=selected && dates.includes(selected) ? selected :
-      (vk?.days[0] ?? manual[0])?.date.slice(0,10) ?? dates[0];
-    const official=vk?.days.find(d=>d.date.startsWith(date));
-    const entered=manual.find(d=>d.date.startsWith(date));
-    const values=official ?? entered ?? {reach:null,visitors:null,subscribed:null,unsubscribed:null};
-    return {...values,date,source:official?'vk':entered?'manual':'empty'};
+  reportDates=computed(()=>[...new Set([...this.recentDates(),...this.reports().keys()])].sort().reverse());
+  report=computed(()=>{
+    const dates=this.reportDates(),selected=this.reportDate();
+    const manual=this.plan()?.community.vk?.enteredDays??[];
+    const findManual=(key:string)=>manual.find(d=>d.date.startsWith(key));
+    const date=selected&&dates.includes(selected)?selected:
+      dates.find(key=>this.reports().has(key)||findManual(key))??dates[0];
+    const official=this.reports().get(date);
+    const entered=findManual(date);
+    const values:VkDay=official??entered??{date,reach:null,visitors:null,subscribed:null,unsubscribed:null};
+    const growth=values.subscribed!=null&&values.unsubscribed!=null?values.subscribed-values.unsubscribed:null;
+    return {...values,date,growth,source:official?'vk':entered?'manual':'empty'};
+  });
+  readonly indicators=[
+    {key:'subscribers',label:'Подписчики'}, {key:'views',label:'Просмотры'},
+    ...this.dailyFields
+  ] as const;
+  trendMetric=signal<typeof this.indicators[number]['key']>('reach');
+  trendPeriod=signal(7);
+  trend=computed(()=>{
+    const span=this.trendPeriod();
+    const end=Date.parse(this.moscowToday());
+    const key=this.trendMetric();
+    const days=Array.from({length:span},(_,i)=>{
+      const date=new Date(end-(span-1-i)*86400000).toISOString().slice(0,10);
+      const value=this.reports().get(date)?.[key]??null;
+      const label=date.slice(8)+'.'+date.slice(5,7);
+      return {date,value,label,title:label+' · '+(value==null?'нет данных':this.number(value))};
+    });
+    const max=Math.max(0,...days.map(d=>d.value??0));
+    return {days,max,hasValues:days.some(d=>d.value!=null)};
+  });
+  goalProgress=computed(()=>{
+    const c=this.plan()?.community;
+    const members=c?.vk?.group.members;
+    return c&&members!=null?Math.min(100,members*100/c.goal):null;
   });
   vkStatus = signal<VkStatus|null>(null);
   managed = signal<VkGroup[]|null>(null);
@@ -205,7 +230,7 @@ class Workspace {
     this.go('plan');this.filter.set(filter);this.selectedDay.set(day);
   }
   period(hours:number){return hours===0?'Только вручную':hours===1?'Каждый час':'Интервал, ч · '+hours}
-  number(value:number|null){return value?.toLocaleString('ru-RU') ?? '—'}
+  number(value:number|null|undefined){return value?.toLocaleString('ru-RU') ?? '—'}
 
   private async request<T>(path:string, data?:unknown, method:'GET'|'POST'|'DELETE'=data===undefined?'GET':'POST'):Promise<T> {
     const res=await fetch('/api/'+path,method==='GET'?{}:{
@@ -265,7 +290,7 @@ class Workspace {
   statsQuestion(groupId:number){
     return 'Здравствуйте! В SocialForge использую веб-приложение VK ID №'+this.vkStatus()?.appId+
       ' и вход через OAuth с PKCE. При запросе статистики сообщества №'+groupId+
-      ' метод stats.get вернул ошибку 1051. Доступен ли этот метод для моего приложения? '+
+      ' метод partnerStats.getGeneralStatsByPeriod вернул ошибку 1051. Доступен ли этот метод для моего приложения? '+
       'Какие права, тип приложения и способ авторизации нужны для получения дневных отчётов?';
   }
   startVk(){
