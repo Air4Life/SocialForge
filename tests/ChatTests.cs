@@ -116,6 +116,14 @@ static class ChatTests
             await Fails("data: {\"type\":\"response.refusal.delta\",\"delta\":\"private\"}\n\n","response.refusal");
             await Fails("data: {not-valid}\n\n","invalid_json");
             await Fails("<html>private</html>","unexpected_html","text/html");
+            await Fails("\r\n<!DOCTYPE html>private", "unexpected_html · content_type=text/plain · body=html", "text/plain");
+            await Fails("private", "unexpected_content_type · content_type=application/octet-stream · body=unknown","application/octet-stream");
+            await Fails("", "empty_body", "text/plain");
+            await Fails(partial, "stream_ended_before_completion","application/octet-stream");
+            await Fails("{\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\",\"message\":\"private\"}}}",
+                "response.failed · server_error", "application/problem+json");
+            await Fails("{\"type\":\"response.output_text.delta\",\"delta\":\"private\"}\n",
+                "stream_ended_before_completion", "text/plain");
             await Fails("{\"error\":{\"code\":\"server_error\",\"message\":\"private\"}}","server_error","application/json");
             await Fails("{\"error\":{\"code\":\"subscription_sharing_unsupported_capability\",\"param\":\"model\"}}",
                 "subscription_sharing_unsupported_capability · param=model","application/json",HttpStatusCode.BadRequest);
@@ -127,6 +135,25 @@ static class ChatTests
                     Content=new StringContent(prefix+final,Encoding.UTF8,"text/event-stream") };
                 Check(await generator.Generate(request,ct)=="Весь текст");
             }
+            // Exercise the real generator with a non-seekable response whose first
+            // event (including the UTF-8 text) arrives one byte at a time.
+            const string events = "\uFEFF  : keepalive\r\n\r\n" +
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Привет\"}\r\n\r\n" +
+                "event: response.completed\r\ndata: {\"response\":{\"status\":\"completed\"}}\r\n\r\n";
+            foreach (var media in new string?[]{null,"text/plain","application/octet-stream","application/json","text/event-stream"})
+            {
+                var sent=stub.Requests;
+                var content=new StreamContent(new FragmentedStream(Encoding.UTF8.GetBytes(events)));
+                if(media!=null)content.Headers.ContentType=new(media);
+                stub.Reply=new HttpResponseMessage(HttpStatusCode.OK){Content=content};
+                Check(await generator.Generate(request,ct)=="Привет" && stub.Requests==sent+1);
+            }
+            const string lines = "{\"type\":\"response.output_text.delta\",\"delta\":\"Первый\"}\n" +
+                "{\"type\":\"response.completed\"}\n";
+            stub.Reply=new HttpResponseMessage(HttpStatusCode.OK) {
+                Content=new StringContent(lines,Encoding.UTF8,"application/x-ndjson") };
+            Check(await generator.Generate(request,ct)=="Первый");
+            Console.WriteLine("PASS: missing or incorrect Content-Type, split SSE, JSON events, HTML and empty replies");
             Check(stub.Refreshes==1);
             Console.WriteLine("PASS: OpenAI 200 failures, incomplete responses, refusals, final text, no duplicate generation or secret echo");
             Check(await auth.Disconnect(id,ct) && stub.Revoked);
@@ -139,6 +166,13 @@ static class ChatTests
             Console.WriteLine("PASS: ChatGPT loopback, PKCE, nonce, identity, consent, rotation, model filtering, draft privacy, SSE and revocation");
         }
         finally { dir.Delete(true); }
+    }
+
+    sealed class FragmentedStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) =>
+            base.ReadAsync(buffer[..Math.Min(buffer.Length,1)], ct);
     }
 
     sealed class Stub : HttpMessageHandler, IHttpClientFactory

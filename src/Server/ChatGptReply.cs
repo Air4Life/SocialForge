@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.IO.Pipelines;
 using System.Net;
 using System.Net.ServerSentEvents;
 using System.Text;
@@ -10,6 +12,7 @@ internal sealed class ChatGptReply(HttpResponseMessage reply)
     const string Refused = "Модель отказалась выполнить задание. Измените формулировку.";
     const string TooLong = "Получилось больше 5000 символов. Попросите сделать текст короче.";
     readonly StringBuilder deltas = new();
+    string? detected;
 
     static JsonElement Child(JsonElement obj, string key) =>
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(key, out var value) ? value : default;
@@ -28,6 +31,13 @@ internal sealed class ChatGptReply(HttpResponseMessage reply)
         var fields = new List<string> { $"HTTP {(int)reply.StatusCode}", stage };
         if (Identifier(code) is string id) fields.Add(id);
         if (Identifier(param) is string field) fields.Add("param=" + field);
+        // Show only the media type, never parameters, other headers or a body sample.
+        var media = reply.Content.Headers.ContentType?.MediaType;
+        if (media == null) fields.Add("content_type=missing");
+        else if (media.Length <= 80 && media.Split('/') is [var family, var subtype] &&
+                 Identifier(family) != null && Identifier(subtype.Replace('+', '.')) != null)
+            fields.Add("content_type=" + media);
+        if (detected != null) fields.Add("body=" + detected);
         if (reply.Headers.TryGetValues("x-request-id", out var ids) &&
             Identifier(ids.FirstOrDefault()) is string requestId) fields.Add("request_id=" + requestId);
         return new GeneratorError(message, string.Join(" · ", fields));
@@ -145,28 +155,71 @@ internal sealed class ChatGptReply(HttpResponseMessage reply)
         return null;
     }
 
+    // Some intermediaries remove or replace Content-Type. Peek at a bounded prefix
+    // of the decoded, non-seekable body, preserving the first event for its parser.
+    static async Task<string> Detect(PipeReader pipe, CancellationToken ct)
+    {
+        while (true)
+        {
+            var read = await pipe.ReadAtLeastAsync(12, ct);
+            var buffer = read.Buffer;
+            var prefix = buffer.Slice(0, Math.Min(64, buffer.Length)).ToArray();
+            var start = prefix.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? 3 : 0;
+            while (start < prefix.Length && prefix[start] is 9 or 10 or 13 or 32) start++;
+            var atEnd = read.IsCompleted && start == buffer.Length;
+            pipe.AdvanceTo(buffer.GetPosition(start));
+            if (start == prefix.Length)
+            {
+                if (atEnd) return "empty";
+                continue;
+            }
+            if (prefix.Length - start < 6 && start > 0 && !read.IsCompleted) continue;
+            var head = Encoding.ASCII.GetString(prefix, start, prefix.Length - start);
+            if (head[0] == '<') return "html";
+            if (head[0] == '{') return "json";
+            if (head[0] == ':' || head.StartsWith("data:", StringComparison.Ordinal) ||
+                head.StartsWith("event:", StringComparison.Ordinal) || head.StartsWith("id:", StringComparison.Ordinal) ||
+                head.StartsWith("retry:", StringComparison.Ordinal)) return "sse";
+            return "unknown";
+        }
+    }
+
     public async Task<string> Read(CancellationToken ct)
     {
         await CheckStatus(ct);
-        var media = reply.Content.Headers.ContentType?.MediaType;
         try
         {
             await using var stream = await reply.Content.ReadAsStreamAsync(ct);
-            if (string.Equals(media, "application/json", StringComparison.OrdinalIgnoreCase))
+            var pipe = PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true));
+            await using var buffered = pipe.AsStream();
+            detected = await Detect(pipe, ct);
+            if (detected == "html")
+                throw Problem("Вместо ответа OpenAI сервер получил веб-страницу. Проверьте сетевой маршрут до api.openai.com.", "unexpected_html");
+            if (detected == "empty")
+                throw Problem("Сервер получил пустой ответ от OpenAI. Проверьте соединение с api.openai.com.", "empty_body");
+            if (detected == "json")
             {
-                using var json = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-                return Consume(json.RootElement) ?? throw Failure("unexpected_json", json.RootElement);
+                // A single event or newline-delimited events. Require the same
+                // terminal confirmation and error handling as the SSE path.
+                await foreach (var evt in JsonSerializer.DeserializeAsyncEnumerable<JsonElement>(
+                    buffered, topLevelValues: true, cancellationToken: ct))
+                {
+                    if (Consume(evt) is string completed) return completed;
+                    if (Child(evt, "detail").ValueKind != JsonValueKind.Undefined) throw Failure("http.detail", evt);
+                    if (Field(evt, "type") == null) throw Failure("unexpected_json", evt);
+                }
             }
-            if (!string.Equals(media, "text/event-stream", StringComparison.OrdinalIgnoreCase))
-                throw Problem("Вместо потока генерации получен другой формат. Проверьте соединение сервера с OpenAI.",
-                    media == "text/html" ? "unexpected_html" : "unexpected_content_type");
-            await foreach (var item in SseParser.Create(stream).EnumerateAsync(ct))
+            else if (detected == "sse")
             {
-                if (string.IsNullOrWhiteSpace(item.Data)) continue;
-                if (item.Data.Trim() == "[DONE]") break;
-                using var json = JsonDocument.Parse(item.Data);
-                if (Consume(json.RootElement, item.EventType) is string result) return result;
+                await foreach (var item in SseParser.Create(buffered).EnumerateAsync(ct))
+                {
+                    if (string.IsNullOrWhiteSpace(item.Data)) continue;
+                    if (item.Data.Trim() == "[DONE]") break;
+                    using var json = JsonDocument.Parse(item.Data);
+                    if (Consume(json.RootElement, item.EventType) is string result) return result;
+                }
             }
+            else throw Problem("Сервер получил ответ неизвестного формата. Проверьте соединение с api.openai.com.", "unexpected_content_type");
             throw Problem(Disconnected, deltas.Length == 0 ? "stream_ended_without_text" : "stream_ended_before_completion");
         }
         catch (JsonException) { throw Problem("Не удалось прочитать ответ OpenAI. Проверьте соединение сервера.", "invalid_json"); }

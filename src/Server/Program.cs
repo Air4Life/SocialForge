@@ -72,7 +72,9 @@ builder.Services.AddHttpClient("chatgpt", client =>
     client.MaxResponseContentBufferSize = 2_097_152;
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
 {
-    AllowAutoRedirect = false, UseCookies = false
+    AllowAutoRedirect = false, UseCookies = false,
+    AutomaticDecompression = System.Net.DecompressionMethods.GZip |
+        System.Net.DecompressionMethods.Deflate | System.Net.DecompressionMethods.Brotli
 }).RemoveAllLoggers();
 builder.Services.AddScoped<VkService>();
 builder.Services.AddHostedService<VkScheduler>();
