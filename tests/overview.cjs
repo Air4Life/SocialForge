@@ -284,7 +284,7 @@ async function verify(browser) {
   await cards.getByText('30%',{exact:true}).waitFor();
   await analytics.getByRole('button',{name:'Клипы'}).click();
   await analytics.getByText(/По этому показателю нет данных/).waitFor();
-  await analytics.getByRole('button',{name:'Посты'}).click();
+  await analytics.getByRole('button',{name:'Посты',exact:true}).click();
   await analytics.getByLabel('Период аналитики').selectOption({label:'Свой период'});
   await analytics.locator('[name=from]').fill(vkDate(3));
   await analytics.locator('[name=to]').fill(vkDate(2));

@@ -76,7 +76,7 @@
     </div>
     @if(chart();as plot){
       @if(plot.any){
-        <small aria-live="polite">{{plot.points[focus()??plot.points.length-1].title}}</small>
+        <small aria-live="polite">{{(plot.points[focus()??-1]??plot.points[plot.points.length-1]).title}}</small>
         <div class="graph">
           <div class="axis"><small>{{format(plot.max)}}</small>@if(plot.max){<small>0</small>}</div>
           <div class="scroll">
