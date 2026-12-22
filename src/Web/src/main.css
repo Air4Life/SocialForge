@@ -275,3 +275,9 @@ a:hover{text-decoration:underline}
   .trend-plot{gap:6px}
   .goal:has(progress) .mountains{height:35%}
 }
+.trash-link{color:#b53437;padding:8px 0}
+.dark .trash-link{color:#ff9797}
+.trash-link:hover{text-decoration:underline}
+.trash article{border-top:1px solid var(--edge);padding-top:14px}
+.trash small{display:block}
+.trash,.delete-dialog,.communities{overflow-wrap:anywhere}

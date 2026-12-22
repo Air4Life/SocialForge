@@ -8,12 +8,13 @@ public sealed class PlanWorker(Store db) : IJob
     {
         var ct = context.CancellationToken;
         var now = DateTime.UtcNow;
+        await CommunityTrash.Sweep(db,now,ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         // Database row locks also serialize multiple worker processes.
         var due = await db.Communities.FromSqlInterpolated($"""
             SELECT * FROM "Communities"
-            WHERE "NextCheck" <= {now} AND "IntervalHours" > 0
+            WHERE "PurgeAt" IS NULL AND "NextCheck" <= {now} AND "IntervalHours" > 0
             ORDER BY "NextCheck" LIMIT 50 FOR UPDATE SKIP LOCKED
             """).ToListAsync(ct);
         foreach (var group in due)
@@ -25,8 +26,9 @@ public sealed class PlanWorker(Store db) : IJob
         await db.SaveChangesAsync(ct);
 
         var queue = await db.Checks.FromSqlRaw("""
-            SELECT * FROM "Checks" WHERE "FinishedAt" IS NULL
-            ORDER BY "CreatedAt" LIMIT 50 FOR UPDATE SKIP LOCKED
+            SELECT q.* FROM "Checks" q JOIN "Communities" c ON c."Id"=q."CommunityId"
+            WHERE q."FinishedAt" IS NULL AND c."PurgeAt" IS NULL
+            ORDER BY q."CreatedAt" LIMIT 50 FOR UPDATE OF q SKIP LOCKED
             """).ToListAsync(ct);
         var until = now.AddDays(3);
         foreach (var run in queue)

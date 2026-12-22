@@ -56,14 +56,15 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
     public async Task<Guid> Link(VkLink input, CancellationToken ct)
     {
         if (input.VkId is < 1 or > 9007199254740991) throw new VkFailure("Укажите положительный ID сообщества.");
+        if(await CommunityTrash.Reserved(db,input.VkId,ct))throw new VkFailure(CommunityTrash.ReservedMessage);
         var existing = await db.Communities.SingleOrDefaultAsync(x=>x.VkId==input.VkId,ct);
         var c = input.CommunityId.HasValue ? await Find(input.CommunityId.Value,ct) : existing;
         if (existing != null && existing != c || c?.VkId != null && c.VkId != input.VkId)
             throw new VkFailure("Этот ID уже занят или у карточки другой ID. Выберите соответствующую карточку.");
-        if (c?.Vk != null) throw new VkFailure("Группа уже подключена. Обновите данные или сначала отвяжите её.");
+        if (c?.Vk != null && !c.NeedsReconnect) throw new VkFailure("Группа уже подключена. Обновите данные или сначала отвяжите её.");
         var access = await auth.Access(db,client,ct);
         if (input.Managed) await RequireEditor(access,input.VkId,ct);
-        var snapshot = await Snapshot(access,input.VkId,input.Managed,null,ct);
+        var snapshot = await Snapshot(access,input.VkId,input.Managed,c?.Vk,ct);
         if (c == null)
         {
             c = new Community { Name=snapshot.Group.Name };

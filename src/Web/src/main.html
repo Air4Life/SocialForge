@@ -61,7 +61,7 @@
         } @else {<span class="avatar">{{plan()?.community?.name?.slice(0,1) || 'S'}}</span>}
         <span class="truncate">{{plan()?.community?.name || 'Сообщества'}}</span><sf-icon name="down"/>
       </button>
-      <button class="mode" (click)="connectPage()">{{plan()?.community?.vk ? 'ВК · подключено' : 'Локальный план'}}</button>
+      <button class="mode" (click)="connectPage()">{{plan()?.community?.needsReconnect?'ВК · архив':plan()?.community?.vk ? 'ВК · подключено' : 'Локальный план'}}</button>
       <div class="tools">
         <button class="icon" aria-label="Сменить тему" (click)="theme()"><sf-icon [name]="dark()?'sun':'moon'"/></button>
         <button class="icon" aria-label="На согласовании" (click)="showPlan('review')">
@@ -132,7 +132,7 @@
                   <select [(ngModel)]="linkTarget" (ngModelChange)="publicId=null">
                     <option value="">Новая карточка или совпадение по ID ВК</option>
                     @for(g of groups();track g.id){
-                      @if(!g.vk){<option [value]="g.id">{{g.name}} {{g.vkId?'· '+g.vkId:''}}</option>}
+                      @if(!g.vk||g.needsReconnect){<option [value]="g.id">{{g.name}} {{g.vkId?'· '+g.vkId:''}}</option>}
                     }
                   </select>
                 </label>
@@ -176,7 +176,8 @@
                   </div>
                 </div>
                 <div class="actions">
-                  <button class="secondary" [disabled]="busy()" (click)="vkAction('sync')"><sf-icon name="refresh"/>Обновить</button>
+                  @if(!p.community.needsReconnect){
+                  <button class="secondary" [disabled]="busy()" (click)="vkAction('sync')"><sf-icon name="refresh"/>Обновить</button>}
                   <button class="text" [disabled]="busy()" (click)="vkAction('unlink')">Отвязать</button>
                 </div>
               </div>
@@ -185,6 +186,9 @@
                 @if(v.group.description){<p class="muted">{{v.group.description}}</p>}
                 <small>{{v.groupKey?'Текстовые публикации по ключу':v.managed?'Управляемая группа':'Только чтение'}} · Обновлено {{v.updated | date:'dd.MM HH:mm'}}</small>
                 @if(p.community.vkError){<p role="alert">{{p.community.vkError}}</p>}
+                @if(p.community.needsReconnect){
+                  <p class="vk-notice">Показаны данные до удаления. Чтобы снова получать статистику и публиковать, подключите эту группу выше.</p>
+                } @else {
                 @if(!v.managed && (v.groupKey || (vkStatus()?.connected && vkStatus()?.kind!=='service'))){
                   <div class="vk-notice">
                     @if(v.groupKey){
@@ -215,6 +219,7 @@
                   @if(p.community.vkMode==='auto'){ Очередь отправки проверяется каждые 5 секунд. Для отложенной публикации нажмите «Запланировать в ВК» в контент-плане.}
                   @else if(v.managed||v.groupKey){ Отправка постов только вручную.}
                 </small>
+                }
               </div>
             </section>
             <div class="split vk-feed">
@@ -306,7 +311,38 @@
           <div class="item"><h2>Рабочее пространство</h2><p class="muted">Контент-план и проверки хранятся на сервере.</p><button class="text" (click)="connectPage()">Настроить ВКонтакте</button></div>
           <div class="line item"><strong>Владелец</strong><button class="secondary" [disabled]="busy()" (click)="logout()"><sf-icon name="exit"/>Выйти</button></div>
         </section>
-      } @else if(page()==='groups' && groups().length){
+      } @else if(page()==='groups'){
+        <dialog #removeDialog class="plan-dialog delete-dialog" aria-labelledby="remove-title" (close)="removal.set(null)">
+          @if(removal();as c){
+            <form class="inset" (ngSubmit)="removeGroup(removeDialog)">
+              <h2 id="remove-title">Переместить в корзину?</h2>
+              <strong>{{c.name}} {{c.vkId?'· ВК №'+c.vkId:''}}</strong>
+              <p>Проверки и синхронизация остановятся. Очередь публикаций отменится. Сообщество и посты в ВК останутся без изменений.</p>
+              @if(body.trim()&&plan()?.community?.id===c.id){<p>Несохранённый текст в редакторе будет потерян.</p>}
+              <label>Срок хранения в днях<input name="days" type="number" min="1" max="365" step="1" required [(ngModel)]="retention"></label>
+              <small>От 1 до 365 дней. После этого SocialForge безвозвратно удалит карточку и всю её историю из базы.</small>
+              <div class="actions">
+                <button type="button" class="secondary" (click)="removeDialog.close()">Отмена</button>
+                <button class="primary" [disabled]="busy()||!validDays()">В корзину</button>
+              </div>
+            </form>
+          }
+        </dialog>
+        <dialog #purgeDialog class="plan-dialog delete-dialog" aria-labelledby="purge-title" (close)="purgeTarget.set(null);confirmation=''">
+          @if(purgeTarget();as c){
+            <form class="inset" (ngSubmit)="trashAction(c,'purge');purgeDialog.close()">
+              <h2 id="purge-title">Удалить навсегда?</h2>
+              <strong>{{c.name}} {{c.vkId?'· ВК №'+c.vkId:''}}</strong>
+              <p>Карточка, контент-план, статистика, проверки, память и диалоги ИИ будут удалены из базы сейчас. Восстановить их из корзины будет невозможно.</p>
+              <small>ВК, файлы ключей на сервере и ранее созданные резервные копии не изменятся.</small>
+              <label>Введите название сообщества<input required name="confirmation" autocomplete="off" [(ngModel)]="confirmation"></label>
+              <div class="actions">
+                <button type="button" class="secondary" (click)="purgeDialog.close()">Отмена</button>
+                <button class="primary" [disabled]="busy()||confirmation!==c.name">Удалить навсегда</button>
+              </div>
+            </form>
+          }
+        </dialog>
         <div class="communities">
           @for(c of groups();track c.id){
             <section class="panel inset">
@@ -316,10 +352,31 @@
               <span class="muted">Проверки · {{period(c.intervalHours)}}</span>
               <button [class]="c.id===plan()?.community?.id?'primary':'secondary'" [disabled]="busy()" (click)="open(c.id)">Открыть сообщество</button>
               <sf-writing [group]="c" [disabled]="busy()" (expired)="chatExpired()"/>
-              @if(!c.vk){<button class="text" (click)="connectPage(c.id)">Подключить ВК</button>}
+              @if(!c.vk||c.needsReconnect){<button class="text" (click)="connectPage(c.id)">Подключить ВК</button>}
+              <button class="trash-link" [disabled]="busy()" (click)="retention=30;removal.set(c);removeDialog.showModal()">Удалить из приложения</button>
             </section>
-          }
+          } @empty {<p class="muted">Нет активных сообществ.</p>}
         </div>
+        <section class="panel inset trash">
+          <div class="line"><h2>Корзина · {{trash().length}}</h2>
+            <button class="text" [disabled]="busy()" (click)="refreshTrash()">Обновить корзину</button>
+          </div>
+          @if(trash().length){
+            <small>Время указано на устройстве. После восстановления подключите ВК и настройте расписание заново. Если передали группу, отзовите её ключ в ВК.</small>
+          }
+          @for(c of trash();track c.trashId){
+            <article class="line">
+              <div><strong>{{c.name}} {{c.vkId?'· ВК №'+c.vkId:''}}</strong>
+                <small>В корзине с {{c.removedAt|date:'dd.MM.yyyy HH:mm'}}</small>
+                <small>Удаление навсегда · {{c.purgeAt|date:'dd.MM.yyyy HH:mm'}}</small>
+              </div>
+              <div class="actions">
+                <button class="secondary" [disabled]="busy()" (click)="trashAction(c,'restore')">Восстановить</button>
+                <button class="trash-link" [disabled]="busy()" (click)="confirmation='';purgeTarget.set(c);purgeDialog.showModal()">Удалить навсегда</button>
+              </div>
+            </article>
+          } @empty {<small>Удалённых сообществ нет.</small>}
+        </section>
       } @else {
         @if(plan(); as p){
           @if(page()==='home'){

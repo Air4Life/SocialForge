@@ -27,6 +27,13 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
 
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<Community>().HasQueryFilter(c=>c.PurgeAt==null);
+        b.Entity<Community>().Property(c=>c.TrashId).IsConcurrencyToken();
+        b.Entity<Post>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
+        b.Entity<PlanCheck>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
+        b.Entity<AssistantTurn>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
+        b.Entity<Insight>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
+        b.Entity<VkDailyReport>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<Community>().HasIndex(x => x.VkId).IsUnique();
         b.Entity<Community>().HasIndex(x => x.NextCheck);
         b.Entity<Post>().HasOne<Community>().WithMany().HasForeignKey(x => x.CommunityId);
@@ -50,6 +57,10 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
 public sealed class Community
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    [JsonIgnore] public DateTime? RemovedAt {get;set;}
+    [JsonIgnore] public DateTime? PurgeAt {get;set;}
+    [JsonIgnore] public Guid? TrashId {get;set;}
+    [NotMapped] public bool NeedsReconnect => VkData!=null && VkBinding==null;
     public required string Name { get; set; }
     public long? VkId { get; set; }
     public int Goal { get; set; } = 10000;

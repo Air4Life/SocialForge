@@ -26,7 +26,9 @@ interface VkSnapshot {
   days:VkDay[]; enteredDays:VkDay[]|null; statsKey:boolean; statsGroupKey:boolean;
 }
 type VkMode = 'manual'|'sync'|'auto';
+interface RemovedCommunity {id:string; name:string; vkId:number|null; trashId:string; removedAt:string; purgeAt:string}
 interface Community {
+  needsReconnect?:boolean;
   vk:VkSnapshot|null; vkMode:VkMode; vkError:string|null; nextSync:string|null;
   id:string; name:string; vkId:number|null; goal:number;
   intervalHours:number; nextCheck:string|null;
@@ -49,6 +51,12 @@ class Workspace {
   loading = signal(true);
   busy = signal(false);
   error = signal('');
+  trash=signal<RemovedCommunity[]>([]);
+  removal=signal<Community|null>(null);
+  purgeTarget=signal<RemovedCommunity|null>(null);
+  retention=30;
+  confirmation='';
+  validDays(){return Number.isInteger(this.retention)&&this.retention>=1&&this.retention<=365}
   groups = signal<Community[]>([]);
   plan = signal<Plan|null>(null);
   page = signal<Page>('home');
@@ -240,7 +248,7 @@ class Workspace {
       body:JSON.stringify(data)
     });
     if(!res.ok){
-      if(path.startsWith('vk/') && (res.status===400 || res.status===409)){
+      if((path.startsWith('vk/')||path==='communities') && (res.status===400 || res.status===409)){
         const failure=await res.json().catch(()=>null);
         if(failure?.message)throw new VkRequestError(failure.message,failure.vkCode);
       }
@@ -269,14 +277,17 @@ class Workspace {
     this.chatWelcome.set(false);
     this.vkStatus.set(null);this.managed.set(null);this.listRestricted.set(false);this.linkTarget='';this.publicId=null;
     this.deleting.set(null);this.scheduling.set(null);this.editingDay.set(null);this.reportDate.set(null);
+    this.trash.set([]);this.removal.set(null);this.purgeTarget.set(null);this.confirmation="";
     this.plan.set(null);this.groups.set([]);this.auth.set(false);
     this.body='';this.when='';this.name='';this.vkId=null;this.showPassword=false;this.go('home');
   }
   private async load(id?:string){
     const groups=await this.request<Community[]>('communities');
     this.auth.set(true); this.groups.set(groups);
-    if(groups.length)await this.read(id||groups[0].id);
-    else this.go('create');
+    if(!groups.length)this.plan.set(null);
+    this.trash.set(await this.request<RemovedCommunity[]>('communities/trash'));
+    if(groups.length)await this.read(groups.find(g=>g.id===id)?.id??groups[0].id);
+    else this.go(this.trash().length?'groups':'create');
     await this.getStatus();
   }
   private async read(id:string){
@@ -430,6 +441,44 @@ class Workspace {
       const entry=await this.request<Community>('communities',{name:this.name,vkId:this.vkId,goal:this.goal});
       this.name='';this.vkId=null;this.goal=10000;this.body='';this.when='';
       await this.load(entry.id);this.go('home');
+    });
+  }
+  refreshTrash(){
+    void this.run(async()=>this.trash.set(await this.request<RemovedCommunity[]>('communities/trash')));
+  }
+  removeGroup(dialog:HTMLDialogElement){
+    const c=this.removal();
+    if(!c||!this.validDays())return;
+    dialog.close();
+    void this.run(async()=>{
+      const active=this.plan()?.community.id;
+      await this.request('communities/'+c.id+'/trash',{days:this.retention});
+      if(active===c.id){
+        this.plan.set(null);this.body='';this.when='';this.reportDate.set(null);
+      }
+      this.managed.set(null);this.linkTarget='';this.publicId=null;
+      this.groups.update(rows=>rows.filter(g=>g.id!==c.id));
+      await this.load(active);
+      this.go('groups');
+    });
+  }
+  trashAction(c:RemovedCommunity,action:'restore'|'purge'){
+    if(action==='purge' && this.confirmation!==c.name)return;
+    const name=action==='purge'?this.confirmation:undefined;
+    void this.run(async()=>{
+      const active=this.plan()?.community.id;
+      try{
+        await this.request('communities/'+c.id+'/'+action,{trashId:c.trashId,name});
+      }catch(e){
+        if(!(e instanceof Error)||e.message!=='409')throw e;
+        await this.load(active);
+        this.go('groups');
+        this.error.set('Состояние корзины изменилось. Проверьте обновлённый список.');
+        return;
+      }
+      this.trash.update(list=>list.filter(t=>t.id!==c.id));
+      await this.load(active);
+      this.go('groups');
     });
   }
   open(id:string){

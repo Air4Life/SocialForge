@@ -91,6 +91,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 {
     var store = scope.ServiceProvider.GetRequiredService<Store>();
     await store.Database.EnsureCreatedAsync();
+    await CommunityTrash.Upgrade(store);
     await VkSchema.Upgrade(store);
     await WritingProfiles.Upgrade(store);
     await VkHistory.Upgrade(store);
@@ -123,6 +124,7 @@ app.MapPost("/api/login", async (Login input, HttpContext ctx) =>
 });
 
 var api = app.MapGroup("/api").RequireAuthorization();
+CommunityTrash.Map(api);
 api.MapVk();
 api.MapGenerators();
 api.MapPost("/logout", async (HttpContext ctx) =>
@@ -139,6 +141,8 @@ api.MapPost("/communities", async (CreateCommunity input, Store db, Cancellation
     if (name is not {Length: >= 2 and <= 100} || input.Goal is < 1 or > 100000000
         || input.VkId is <= 0 or > 9007199254740991) return Results.BadRequest();
 
+    if(input.VkId is long vkId && await CommunityTrash.Reserved(db,vkId,ct))
+        return Results.Conflict(new {message=CommunityTrash.ReservedMessage});
     var item = new Community { Name = name, VkId = input.VkId, Goal = input.Goal };
     db.Communities.Add(item);
     try { await db.SaveChangesAsync(ct); }

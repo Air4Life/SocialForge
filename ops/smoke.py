@@ -161,6 +161,29 @@ for transitions in ([], ["review"], ["review", "approved"]):
     call(url + path, expected=404, method="DELETE")
     assert [p["id"] for p in call(url)["posts"]] == [post["id"]]
 print("PASS: delete draft, review and approved posts, stale view, isolation and request header")
+call(url + "/trash", {"days": 0}, 400)
+call(url + "/trash", {"days": 30}, 403, client=False)
+call(url + "/trash", {"days": 30}, 204)
+removed = call("communities/trash")[0]
+assert removed["id"] == key and "vk" not in removed and "posts" not in removed
+call(url, expected=404)
+call(url + route, {"state": "draft"}, 404)
+call("communities", entry, 409)
+confirm = dict(trashId=removed["trashId"], name=entry["name"])
+call(url + "/purge", dict(confirm, name="wrong"), 409)
+call(url + "/restore", confirm, 204)
+call(url + "/purge", confirm, 409)
+assert call(url)["posts"][0]["id"] == post["id"]
+assert call(writing) == saved
+second = "communities/" + other
+call(second + "/trash", {"days": 1}, 204)
+call(second + "/purge", confirm, 409)
+confirm["trashId"] = call("communities/trash")[0]["trashId"]
+call(second + "/purge", confirm, 403, client=False)
+call(second + "/purge", confirm, 204)
+call(second + "/restore", confirm, 409)
+assert call("communities/trash") == []
+print("PASS: trash confirmation, restore, immediate deletion and active group protection")
 job = call(url + "/checks", {}, 202)
 for _ in range(35):
     result = call(url)["checks"][0]

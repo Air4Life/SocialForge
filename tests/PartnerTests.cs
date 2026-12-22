@@ -113,7 +113,37 @@ static class PartnerTests
         Check(Insights.Forecast(series,last.AddDays(-7),last,20).Contains("3 дн."));
         Check(Insights.Forecast(series[..7],last.AddDays(-7),last,20).Contains("минимум"));
         Console.WriteLine("PASS: AI insights, aggregate-only payload, comparison opt-out, invalid reply and forecast guard");
-        await db.Communities.Where(c=>c.Id==legacy.Id).ExecuteDeleteAsync();
+        db.ChangeTracker.Clear();
+        var group=await db.Communities.SingleAsync(c=>c.Id==legacy.Id);
+        group.IntervalHours=1;
+        group.NextCheck=now;
+        group.NextSync=now;
+        group.VkMode="auto";
+        group.VkBinding="test";
+        group.Vk=group.Vk! with {GroupKey=true};
+        db.Posts.Add(new Post {CommunityId=group.Id,Body="queue",State="approved",PlannedAt=now,Delivery="queued"});
+        db.Checks.Add(new PlanCheck {CommunityId=group.Id});
+        await db.SaveChangesAsync();
+        Check(await CommunityTrash.Archive(db,group.Id,7,default));
+        db.ChangeTracker.Clear();
+        Check(!await db.Communities.AnyAsync(c=>c.Id==group.Id) && !await db.Posts.AnyAsync(p=>p.CommunityId==group.Id)
+            && !await db.Insights.AnyAsync() && !await db.AssistantTurns.AnyAsync() && !await db.VkReports.AnyAsync());
+        Check(await db.AssistantTurns.IgnoreQueryFilters().CountAsync()==2);
+        var token=group.TrashId!.Value;
+        Check(await CommunityTrash.Sweep(db,now.AddDays(6),default)==0);
+        Check(await CommunityTrash.Restore(db,group.Id,token,default)==1);
+        var restored=await db.Communities.SingleAsync(c=>c.Id==group.Id);
+        Check(restored.NeedsReconnect && restored.Vk!.GroupKey==false && restored.VkMode=="manual"
+            && restored.IntervalHours==0 && restored.NextSync==null && restored.NextCheck==null
+            && restored.AssistantMemory=="memory-test" && await db.AssistantTurns.CountAsync()==2);
+        Check(await db.Posts.AnyAsync(p=>p.CommunityId==group.Id && p.Delivery=="none"));
+        Check(await CommunityTrash.Archive(db,group.Id,1,default));
+        Check(await CommunityTrash.Restore(db,group.Id,token,default)==0);
+        Check(await CommunityTrash.Sweep(db,DateTime.UtcNow.AddDays(2),default)==1);
+        Check(!await db.AssistantTurns.IgnoreQueryFilters().AnyAsync() && !await db.Insights.IgnoreQueryFilters().AnyAsync()
+            && !await db.VkReports.IgnoreQueryFilters().AnyAsync() && !await db.Checks.IgnoreQueryFilters().AnyAsync()
+            && !await db.Posts.IgnoreQueryFilters().AnyAsync(p=>p.CommunityId==group.Id));
+        Console.WriteLine("PASS: community trash isolation, restore, cancelled queue and expiry cascade");
         db.ChangeTracker.Clear();
         Console.WriteLine("PASS: VK sparse daily counters, Moscow dates, four content types, migration and isolation");
     }

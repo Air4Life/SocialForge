@@ -30,6 +30,7 @@ async function verify(browser) {
   let active = false;
   const generated = [];
   const insights=[];
+  let removed=false,purged=false;
   let writing = {settings:{revision:'v0',topic:'',audience:'',tone:'',style:'',restrictions:'',examples:'',
     defaultModel:'',useHistory:false},excerpts:[]};
   const profiles = [{id:'profile',label:'№1 · owner@example.org',active:true,enabled:true}];
@@ -93,7 +94,17 @@ async function verify(browser) {
       }));
       return route.fulfill({json:rows});
     }
-    if (path === '/api/communities') return route.fulfill({json: [community]});
+    if(path==='/api/communities/trash')return route.fulfill({json:removed?[{id:'group',trashId:'token',name:'Demo',vkId:12345,removedAt:now,purgeAt:plannedAt}]:[]});
+    if(path==='/api/communities/group/trash'||path==='/api/communities/group/restore'||path==='/api/communities/group/purge'){
+      const input=req.postDataJSON();
+      if(path.endsWith('/trash')){assert.equal(input.days,7);removed=true}
+      else{
+        assert.equal(input.trashId,'token');removed=false;
+        if(path.endsWith('/purge')){assert.equal(input.name,'Demo');purged=true}
+      }
+      return route.fulfill({status:204});
+    }
+    if (path === '/api/communities') return route.fulfill({json: removed||purged?[]:[community]});
     if (path === '/api/communities/group') return route.fulfill({json: plan});
     if (path === '/api/vk/status') return route.fulfill({json: {connected: true, kind: 'oauth', appId:'789', userId:321, scope:'groups'}});
     if (path === '/api/vk/group/sync' && req.method() === 'POST') {
@@ -336,6 +347,29 @@ async function verify(browser) {
   await assistant.getByText(/"goal"/).waitFor();
   await page.setViewportSize({width:320,height:800});
   assert(await assistant.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await page.setViewportSize({width:1200,height:840});
+  await page.locator('nav').getByText('Сообщества',{exact:true}).click();
+  const archive=async()=>{
+    await page.getByText('Удалить из приложения',{exact:true}).click();
+    const days=dialog.getByLabel('Срок хранения в днях');
+    assert.equal(await days.inputValue(),'30');
+    await days.fill('7');
+    await dialog.getByText('В корзину',{exact:true}).click();
+    await page.getByText('Нет активных сообществ.').waitFor();
+    await page.locator('.trash').getByText('Восстановить').waitFor();
+  };
+  await archive();
+  await page.locator('.trash').getByText('Восстановить').click();
+  await archive();
+  await page.setViewportSize({width:320,height:800});
+  await page.locator('.trash').getByText('Удалить навсегда').click();
+  const purge=dialog.getByRole('button',{name:'Удалить навсегда'});
+  assert(await purge.isDisabled());
+  await dialog.getByLabel('Введите название сообщества').fill('Demo');
+  await purge.click();
+  await page.getByText('Удалённых сообществ нет.').waitFor();
+  assert(purged);
+  console.log('PASS: trash, last group restore and manual purge at 320px');
   console.log('PASS: assistant memory, dialogue and archive at 320px');
   console.log('PASS: analysis request, model, period and saved recommendations at 320px');
   assert.deepEqual(errors, []);
