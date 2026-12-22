@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
 {
     public DbSet<Community> Communities => Set<Community>();
+    public DbSet<Insight> Insights => Set<Insight>();
     public DbSet<VkDailyReport> VkReports => Set<VkDailyReport>();
     public DbSet<VkGrant> VkGrants => Set<VkGrant>();
     public DbSet<Post> Posts => Set<Post>();
@@ -29,6 +30,8 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
         b.Entity<Community>().HasIndex(x => x.NextCheck);
         b.Entity<Post>().HasOne<Community>().WithMany().HasForeignKey(x => x.CommunityId);
         b.Entity<Post>().HasIndex(x => new { x.CommunityId, x.PlannedAt });
+        b.Entity<Insight>().HasOne<Community>().WithMany().HasForeignKey(x=>x.CommunityId);
+        b.Entity<Insight>().Property(x=>x.Done).IsConcurrencyToken();
         var reports = b.Entity<VkDailyReport>();
         reports.HasKey(x => new { x.CommunityId, x.VkId, x.Day, x.Source });
         reports.HasOne<Community>().WithMany().HasForeignKey(x => x.CommunityId);

@@ -105,6 +105,9 @@ url = "communities/" + key
 call(url + "/analytics?from=2025-01-02&to=2025-01-01", expected=400)
 call(url + "/analytics?from=2023-01-01&to=2025-01-01", expected=400)
 call(url + "/analytics?from=2025-01-01&to=2025-01-02", expected=404)
+insights = "generators/chatgpt/insights/" + key
+assert call(insights) == []
+call(insights, {}, 403, client=False)
 writing = url + "/writing"
 initial = call(writing)
 assert not initial["settings"]["useHistory"] and initial["excerpts"] == []

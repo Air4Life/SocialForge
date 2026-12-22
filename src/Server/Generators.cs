@@ -11,6 +11,7 @@ public record TextRequest(Guid Profile, string? Model, string? Prompt, string? D
 {
     [System.Text.Json.Serialization.JsonIgnore] public string EditorialRules { get; init; } = "";
     [System.Text.Json.Serialization.JsonIgnore] public string Samples { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore] public string? AnalysisData { get; init; }
 }
 public record ChatLogin(Guid? Profile);
 
@@ -76,6 +77,11 @@ public sealed class ChatGptGenerator(ChatGptSession session, IHttpClientFactory 
                 "Если тема уже была, выбери новый ракурс.";
             prompt += "\n\nСправочный JSON\n" + input.Samples;
         }
+        if (input.AnalysisData is string data)
+        {
+            instructions = prompt;
+            prompt = data;
+        }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
         using var client = factory.CreateClient("chatgpt");
@@ -129,6 +135,7 @@ public static class GeneratorRoutes
             }
         });
         var chat = routes.MapGroup("/chatgpt");
+        Insights.Map(chat);
         chat.MapGet("/status", (ChatGptSession session, CancellationToken ct) => session.Status(ct));
         chat.MapPost("/start", async (HttpContext ctx, ChatLogin login, ChatGptSession session, CancellationToken ct) =>
             new { url = await session.Start(ctx.User.FindFirst("sid")!.Value, ctx.Request.Headers.Origin.ToString(), login.Profile, ct) });

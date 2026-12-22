@@ -1,3 +1,4 @@
+import {Insights} from './insights';
 import {Component,computed,effect,input,output,signal} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {IconComponent} from './icons';
@@ -33,7 +34,7 @@ function summary(rows:Counts[],key:Metric){
   return {value,complete,n,text:value==null?'—':format(value)+(key==='er'?'%':'')};
 }
 
-@Component({selector:'sf-analytics',imports:[FormsModule,IconComponent],templateUrl:'./analytics.html',styleUrl:'./analytics.css'})
+@Component({selector:'sf-analytics',imports:[FormsModule,IconComponent,Insights],templateUrl:'./analytics.html',styleUrl:'./analytics.css'})
 export class Analytics {
   group=input.required<string>();
   today=input.required<string>();
@@ -99,6 +100,7 @@ export class Analytics {
         .finally(()=>{if(!controller.signal.aborted)this.loading.set(false)});
     });
   }
+  hasReport=(item:{row:Day|undefined})=>!!item.row;
   index=computed(()=>new Map(this.data().map(d=>[d.date.slice(0,10),d])));
   periods=computed(()=>{
     const {from,previous,length}=this.range();

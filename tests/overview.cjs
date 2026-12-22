@@ -29,6 +29,7 @@ async function verify(browser) {
   const errors = [];
   let active = false;
   const generated = [];
+  const insights=[];
   let writing = {settings:{revision:'v0',topic:'',audience:'',tone:'',style:'',restrictions:'',examples:'',
     defaultModel:'',useHistory:false},excerpts:[]};
   const profiles = [{id:'profile',label:'№1 · owner@example.org',active:true,enabled:true}];
@@ -40,10 +41,20 @@ async function verify(browser) {
     if (path.startsWith('/api/generators/chatgpt/')) {
       const name = path.split('/').at(-1);
       if(name==='status')return route.fulfill({json:{profiles:active?profiles:[]}});
+      if(path.endsWith('/insights/group') && req.method()==='GET')return route.fulfill({json:insights});
       const headers=await req.allHeaders();
       if(headers['x-socialforge']!=='1'||headers.origin!=='http://127.0.0.1:8787')
         errors.push('Missing session headers '+name);
       const payload=req.postDataJSON();
+      if(path.endsWith('/insights/group')){
+        if(payload.compare||payload.start!==vkDate(3)||payload.end!==vkDate(2)||payload.model!=='two')errors.push('Wrong analysis options');
+        insights.unshift({...payload,id:'saved',created:now,findings:'Готовый отчёт',actions:['Снять клип'],ideas:['Кухня'],forecast:'Нет данных',done:0});
+        return route.fulfill({json:insights[0]});
+      }
+      if(path.endsWith('/insights/group/saved')){
+        insights[0].done=payload.completed?1:0;
+        return route.fulfill({json:insights[0]});
+      }
       if(name==='start')return route.fulfill({status:400,json:{message:'Test cancelled'}});
       if(name==='callback' && payload.state==='demo' && payload.code==='reply' && payload.clientId==='client'){
         active=true;
@@ -297,6 +308,17 @@ async function verify(browser) {
     assert(await analytics.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth),width);
   }
   console.log('PASS: analytics comparison, averages, daily ER, missing data, custom dates and narrow screens');
+  await analytics.getByText('Анализ и история').click();
+  await analytics.getByText('Проанализировать с ChatGPT').click();
+  await analytics.getByText('Готовый отчёт').waitFor();
+  await analytics.getByLabel('Снять клип').check();
+  await analytics.locator('.action .done').waitFor();
+  await analytics.getByText('Свернуть',{exact:true}).click();
+  await analytics.getByText('Анализ и история').click();
+  await analytics.locator('.action .done').waitFor();
+  assert.equal(insights.length,1);
+  assert(await analytics.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  console.log('PASS: analysis request, model, period and saved recommendations at 320px');
   assert.deepEqual(errors, []);
   console.log('PASS: overview metrics, selected date, sync, mobile layout, deletion guards, cancel and confirm');
 }

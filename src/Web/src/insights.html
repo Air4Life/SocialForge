@@ -1,0 +1,45 @@
+<section class="panel inset">
+  <div class="line">
+    <h2>ИИ-анализ</h2>
+    <button class="secondary" [disabled]="busy()" [attr.aria-expanded]="open()" (click)="toggle()">{{open()?'Свернуть':'Анализ и история'}}</button>
+  </div>
+  @if(open()){
+    <small>В OpenAI уйдут цель и сводные показатели всех форматов за {{range().title}}{{compare()?' и предыдущий период':''}}. Тексты публикаций не передаются. Запрос расходует лимит ChatGPT.</small>
+    @if(models().length){
+      <div class="actions">
+        <select aria-label="Модель анализа" [(ngModel)]="model" [disabled]="busy()">
+          @for(m of models();track m.slug){<option [value]="m.slug">{{m.name}}</option>}
+        </select>
+        <button class="primary" [disabled]="busy()||!available()||!model" (click)="analyze()">{{generating()?'Анализируем…':'Проанализировать с ChatGPT'}}</button>
+      </div>
+      @if(!available()){<small>Для анализа выберите период с отчётами ВК.</small>}
+    } @else if(!busy()&&!error()){<small>Для нового анализа подключите ChatGPT в настройках.</small>}
+    @if(error()){<p role="alert">{{error()}}</p>}
+    @if(busy()&&!generating()){<small role="status">Загрузка…</small>}
+    @if(current();as row){
+      <label>История · последние 30 отчётов
+        <select aria-label="История анализа" [ngModel]="row.id" (ngModelChange)="selected.set($event)" [disabled]="busy()">
+          @for(r of history();track r.id){
+            <option [value]="r.id">{{r.created|date:'dd.MM.yy HH:mm'}} · {{r.start|date:'dd.MM.yy'}} – {{r.end|date:'dd.MM.yy'}} · {{r.model}}</option>
+          }
+        </select>
+      </label>
+      <div class="result">
+        <strong>Отчёт за {{row.start|date:'dd.MM.yyyy'}} – {{row.end|date:'dd.MM.yyyy'}} · {{row.compared?'со сравнением':'без сравнения'}}</strong>
+        <p>{{row.findings}}</p>
+        <div class="forecast">{{row.forecast}}</div>
+        <div class="columns">
+          <div><h3>Рекомендации</h3>
+            @for(action of row.actions;track $index){
+              <label class="action"><input type="checkbox" [checked]="checked(row,$index)" [disabled]="busy()" (change)="mark(row,$index)">
+                <span [class.done]="checked(row,$index)">{{action}}</span></label>
+            }
+          </div>
+          <div><h3>Идеи для контент-плана</h3>
+            <ul>@for(idea of row.ideas;track $index){<li>{{idea}}</li>}</ul>
+          </div>
+        </div>
+      </div>
+    } @else if(!busy()&&!error()){<small>Сохранённых отчётов пока нет.</small>}
+  }
+</section>

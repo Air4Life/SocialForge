@@ -23,6 +23,7 @@
   </div>
   @if(issue()){<small role="status">Показана сохранённая история. {{issue()}}</small>}
 </section>
+<sf-insights [group]="group()" [range]="range()" [compare]="compare()" [available]="!loading() && periods().current.some(hasReport)" (expired)="expired.emit()"/>
 <div class="tabs actions">
   @for(name of tabs;track name){
     <button class="chip" [class.active]="tab()===$index" [attr.aria-pressed]="tab()===$index" (click)="selectTab($index)">{{name}}</button>
