@@ -60,7 +60,7 @@
       <div class="dates">
         <label>Первый день<input type="date" [min]="today" [(ngModel)]="start" [disabled]="busy()"></label>
         <label>Время устройства<input type="time" [(ngModel)]="hour" [disabled]="busy()"></label>
-        <label>Дней<select [(ngModel)]="count" [disabled]="busy()">@for(n of [1,2,3,4,5,6,7];track n){<option [ngValue]="n">{{n}}</option>}</select></label>
+        <label>Дней<select aria-label="Количество дней в плане" [(ngModel)]="count" [disabled]="busy()">@for(n of [1,2,3,4,5,6,7];track n){<option [ngValue]="n">{{n}}</option>}</select></label>
       </div>
       <small>По одному текстовому посту в день. Перед сохранением можно изменить время и текст.</small>
     }

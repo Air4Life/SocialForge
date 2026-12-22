@@ -66,7 +66,7 @@ async function verify(browser) {
           return route.fulfill({json:{saved:1}});
         }
         assert.equal(payload.includeRivals,true);
-        if(name==='calendar')assert.match(payload.brief,/Идея ниши/);
+        if(name==='calendar'){assert.match(payload.brief,/Идея ниши/);assert.equal(payload.count,2)}
         const r={id:'batch',kind:name,created:now,model:'two',brief:payload.brief,start:payload.start,niches:[],posts:[]};
         if(name==='niches')r.niches=[{topic:'Идея ниши',audience:'Аудитория',evidence:'Гипотеза',test:'Тест'}];
         else r.posts=[{topic:'Первый день',body:'Результат'},{topic:'Второй день',body:'Другой текст'}];
@@ -437,7 +437,7 @@ async function verify(browser) {
   await research.getByText('Составить план по нише').click();
   await research.getByRole('heading',{name:'Контент-план с ChatGPT'}).waitFor();
   await page.waitForFunction(()=>document.querySelector('sf-research textarea')?.value.includes('Идея ниши'));
-  await research.getByLabel('Дней',{exact:true}).selectOption({label:'2'});
+  await research.getByRole('combobox',{name:'Количество дней в плане'}).selectOption({label:'2'});
   await research.getByText('Сформировать план').click();
   await research.getByLabel('Текст поста').first().fill('Изменённый пост');
   await research.getByLabel('Второй день').uncheck();
