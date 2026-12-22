@@ -106,6 +106,15 @@ call(url + "/analytics?from=2025-01-02&to=2025-01-01", expected=400)
 call(url + "/analytics?from=2023-01-01&to=2025-01-01", expected=400)
 call(url + "/analytics?from=2025-01-01&to=2025-01-02", expected=404)
 insights = "generators/chatgpt/insights/" + key
+assistant = "generators/chatgpt/assistant/" + key
+assert call(assistant + "/analytics") == {"memory": "", "items": [], "more": False}
+call(assistant + "/memory", {}, 403, client=False)
+assert call(assistant + "/memory", dict(value="Сима", original=""))["memory"] == "Сима"
+call(assistant + "/memory", dict(value="stale", original=""), 400)
+assert call(assistant + "/content")["memory"] == "Сима"
+assert call("generators/chatgpt/assistant/" + other + "/content")["memory"] == ""
+assert call(assistant + "/memory", dict(value="", original="Сима"))["memory"] == ""
+assert call(assistant + "/analytics/clear", {})["deleted"] == 0
 assert call(insights) == []
 call(insights, {}, 403, client=False)
 writing = url + "/writing"

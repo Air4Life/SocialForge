@@ -4,8 +4,9 @@
     <button class="secondary" [disabled]="busy()" [attr.aria-expanded]="open()" (click)="toggle()">{{open()?'Свернуть':'Анализ и история'}}</button>
   </div>
   @if(open()){
-    <small>В OpenAI уйдут цель и сводные показатели всех форматов за {{range().title}}{{compare()?' и предыдущий период':''}}. Тексты публикаций не передаются. Запрос расходует лимит ChatGPT.</small>
+    <small>В OpenAI уйдут цель и сводные показатели всех форматов за {{range().title}}{{compare()?' и предыдущий период':''}}. Запрос и ответ сохранятся в диалоге «Аналитика». Запрос расходует лимит ChatGPT.</small>
     @if(models().length){
+      <label class="action"><input type="checkbox" [(ngModel)]="useContext" [disabled]="busy()"> Передать также память группы, выдержки из диалога «Аналитика» и прошлых отчётов с отметками о выполнении</label>
       <div class="actions">
         <select aria-label="Модель анализа" [(ngModel)]="model" [disabled]="busy()">
           @for(m of models();track m.slug){<option [value]="m.slug">{{m.name}}</option>}

@@ -89,10 +89,25 @@ static class PartnerTests
             json.GetProperty("previous").GetProperty("formats").GetProperty("posts").GetProperty("likes").GetProperty("value").GetDouble()==2);
         Check(!analyst.Data.Contains("Migration") && !analyst.Data.Contains("67890"));
         Check(report.Forecast.Contains("минимум") && (await db.Insights.AsNoTracking().SingleAsync()).Actions.Single()=="Проверить");
+        var turn=await db.AssistantTurns.AsNoTracking().SingleAsync();
+        Check(turn.InsightId==report.Id && turn.Payload==analyst.Data && turn.Answer==analyst.Answer);
+        report.Done=1;
+        legacy.AssistantMemory="memory-test";
+        await db.Communities.Where(c=>c.Id==legacy.Id).ExecuteUpdateAsync(s=>s.SetProperty(c=>c.AssistantMemory,"memory-test"));
+        await db.SaveChangesAsync();
+        var isolated=JsonSerializer.Serialize(await Assistant.Context(db,new Community {Name="Other"},"analytics",default));
+        Check(!isolated.Contains("memory-test") && !isolated.Contains("findings"));
         analyst.Answer="invalid";
         try { await Insights.Analyze(db,legacy.Id,input with {Compare=false},analyst,default); Check(false); }
         catch(GeneratorError) {}
         Check(await db.Insights.CountAsync()==1 && JsonSerializer.Deserialize<JsonElement>(analyst.Data).GetProperty("previous").ValueKind==JsonValueKind.Null);
+        var context=JsonSerializer.Deserialize<JsonElement>(analyst.Data).GetProperty("context");
+        Check(context.GetProperty("memory").GetString()=="memory-test" &&
+            context.GetProperty("reports")[0].GetProperty("actions")[0].GetProperty("done").GetBoolean());
+        Check(!analyst.Data.Contains("Payload") && await db.AssistantTurns.CountAsync(t=>t.Invalid)==1);
+        var content=JsonSerializer.Serialize(await Assistant.Context(db,legacy,"content",default));
+        Check(content.Contains("memory-test") && !content.Contains("findings"));
+        Console.WriteLine("PASS: assistant archive, shared memory, isolation and action status");
         var last=VkHistory.Today.AddDays(-1);
         var series=Enumerable.Range(0,8).Select(i=>new VkDay(last.AddDays(i-7).ToDateTime(TimeOnly.MinValue),null,null,null,null,10+i)).ToArray();
         Check(Insights.Forecast(series,last.AddDays(-7),last,20).Contains("3 дн."));

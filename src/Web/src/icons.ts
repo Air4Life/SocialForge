@@ -5,6 +5,7 @@ const icons: Record<string, string> = {
   "grid": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   "users": "M15 21v-2q0-5-6-5t-6 5v2 M12.5 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M16 4q6 3 0 6 M17 14q5 1 4 7",
   "cal": "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2 M3 10h18 M7 3v4 M17 3v4 M8 14h1m4 0h1m-6 3h1",
+  "dialog": "M5 4h14q2 0 2 2v10q0 2-2 2H9l-6 4V6q0-2 2-2M8 9h8M8 13h5",
   "chart": "M4 20V10m6 10V4m6 16v-7m5 7H2",
   "post": "M5 3h11l4 4v12q0 2-2 2H5q-2 0-2-2V5q0-2 2-2 M8 9h4M8 13h8M8 17h6",
   "check": "M4 12l5 5L20 6",

@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
 {
     public DbSet<Community> Communities => Set<Community>();
+    public DbSet<AssistantTurn> AssistantTurns => Set<AssistantTurn>();
     public DbSet<Insight> Insights => Set<Insight>();
     public DbSet<VkDailyReport> VkReports => Set<VkDailyReport>();
     public DbSet<VkGrant> VkGrants => Set<VkGrant>();
@@ -30,6 +31,7 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
         b.Entity<Community>().HasIndex(x => x.NextCheck);
         b.Entity<Post>().HasOne<Community>().WithMany().HasForeignKey(x => x.CommunityId);
         b.Entity<Post>().HasIndex(x => new { x.CommunityId, x.PlannedAt });
+        b.Entity<AssistantTurn>().HasOne<Community>().WithMany().HasForeignKey(x=>x.CommunityId);
         b.Entity<Insight>().HasOne<Community>().WithMany().HasForeignKey(x=>x.CommunityId);
         b.Entity<Insight>().Property(x=>x.Done).IsConcurrencyToken();
         var reports = b.Entity<VkDailyReport>();
@@ -53,6 +55,7 @@ public sealed class Community
     public int Goal { get; set; } = 10000;
     public int IntervalHours { get; set; }
     public DateTime? NextCheck { get; set; }
+    [JsonIgnore] public string? AssistantMemory { get; set; }
     [JsonIgnore] public string? WritingJson { get; set; }
     [JsonIgnore] public string? VkBinding { get; set; }
     [JsonIgnore] public string? VkData { get; set; }

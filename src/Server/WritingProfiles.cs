@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 public record WritingProfile(Guid Revision = default, string Topic = "", string Audience = "", string Tone = "",
     string Style = "", string Restrictions = "", string Examples = "", string DefaultModel = "", bool UseHistory = false);
-public record WritingChoice(Guid CommunityId, Guid Revision, bool UseProfile, bool UseHistory, string[]? Excerpts = null);
+public record WritingChoice(Guid CommunityId, Guid Revision, bool UseProfile, bool UseHistory, string[]? Excerpts = null, bool UseAssistant = false);
 
 public static class WritingProfiles
 {
@@ -107,7 +107,19 @@ public static class WritingProfiles
             Model = string.IsNullOrWhiteSpace(request.Model) ? saved.DefaultModel : request.Model,
             EditorialRules = string.Join("\n\n", context), Samples = samples
         };
-        var text = await generator.Generate(enriched, ct);
+        string text;
+        if (choice.UseAssistant)
+        {
+            var history = await Assistant.Context(db, group, "content", ct);
+            enriched = enriched with { Samples = JsonSerializer.Serialize(new {
+                examplesAndPosts = samples.Length == 0 ? null : JsonSerializer.Deserialize<object>(samples),
+                context = history
+            }, SampleFormat) };
+            var turn = await Assistant.Run(db,generator,group.Id,"content",request.Prompt?.Trim()??"",enriched,ct);
+            text = turn.Answer;
+            await db.SaveChangesAsync(ct);
+        }
+        else text = await generator.Generate(enriched, ct);
         if (recent.Contains(Normalize(text), StringComparer.OrdinalIgnoreCase))
             throw new GeneratorError("Этот текст уже опубликован. Измените задание или выберите другой ракурс.");
         return text;

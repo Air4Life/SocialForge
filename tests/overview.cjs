@@ -40,12 +40,16 @@ async function verify(browser) {
     const path = url.pathname;
     if (path.startsWith('/api/generators/chatgpt/')) {
       const name = path.split('/').at(-1);
+      if(path.includes('/assistant/group/')&&req.method()==='GET')
+        return route.fulfill({json:{memory:'',items:[],more:false}});
       if(name==='status')return route.fulfill({json:{profiles:active?profiles:[]}});
       if(path.endsWith('/insights/group') && req.method()==='GET')return route.fulfill({json:insights});
       const headers=await req.allHeaders();
       if(headers['x-socialforge']!=='1'||headers.origin!=='http://127.0.0.1:8787')
         errors.push('Missing session headers '+name);
       const payload=req.postDataJSON();
+      if(name==='memory')return route.fulfill({json:{memory:payload.value}});
+      if(name==='send')return route.fulfill({json:{id:'turn',model:payload.model,label:payload.message,answer:'Совет для группы',created:now,instructions:'Правила',payload:'{"goal":10000}'}});
       if(path.endsWith('/insights/group')){
         if(payload.compare||payload.start!==vkDate(3)||payload.end!==vkDate(2)||payload.model!=='two')errors.push('Wrong analysis options');
         insights.unshift({...payload,id:'saved',created:now,findings:'Готовый отчёт',actions:['Снять клип'],ideas:['Кухня'],forecast:'Нет данных',done:0});
@@ -318,6 +322,21 @@ async function verify(browser) {
   await analytics.locator('.action .done').waitFor();
   assert.equal(insights.length,1);
   assert(await analytics.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await page.setViewportSize({width:1200,height:860});
+  await page.locator('nav').getByText('ИИ-ассистент',{exact:true}).click();
+  const assistant=page.locator('sf-assistant');
+  const assistantMessage=assistant.getByLabel('Сообщение ассистенту');
+  await assistantMessage.fill('Запомни, кошка Сима');
+  await assistant.getByText('Добавить в память',{exact:true}).click();
+  await assistant.getByText('Память группы обновлена.').waitFor();
+  await assistantMessage.fill('Что дальше?');
+  await assistant.getByText('Отправить',{exact:true}).click();
+  await assistant.getByText('Совет для группы').waitFor();
+  await assistant.getByText('Что отправили в OpenAI').click();
+  await assistant.getByText(/"goal"/).waitFor();
+  await page.setViewportSize({width:320,height:800});
+  assert(await assistant.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  console.log('PASS: assistant memory, dialogue and archive at 320px');
   console.log('PASS: analysis request, model, period and saved recommendations at 320px');
   assert.deepEqual(errors, []);
   console.log('PASS: overview metrics, selected date, sync, mobile layout, deletion guards, cancel and confirm');

@@ -28,6 +28,8 @@
               <label class="check"><input type="checkbox" [(ngModel)]="useProfile" [disabled]="busy()"> Применить правила и примеры сообщества</label>
             }
             @if(writing();as view){
+              <label class="check"><input type="checkbox" [(ngModel)]="useAssistant" [disabled]="busy()"> Учитывать память и диалог «Контент»</label>
+              @if(useAssistant){<small>В OpenAI также уйдут цель, память и выдержки из диалога. Полный запрос, включая выбранный текст, и ответ сохранятся в «ИИ-ассистенте».</small>}
               @if(view.settings.useHistory){
                 <label class="check"><input type="checkbox" [(ngModel)]="useHistory" [disabled]="busy()"> Учитывать последние публикации</label>
                 @if(useHistory){

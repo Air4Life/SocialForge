@@ -95,6 +95,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await WritingProfiles.Upgrade(store);
     await VkHistory.Upgrade(store);
     await Insights.Upgrade(store);
+    await Assistant.Upgrade(store);
 }
 
 app.Use(async (http, next) =>

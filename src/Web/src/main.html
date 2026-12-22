@@ -470,6 +470,9 @@
               </section>
             </div>
           }
+          @if(page()==='assistant'){
+            <sf-assistant [group]="p.community.id" (expired)="chatExpired()"/>
+          }
           @if(page()==='analytics'){
             @if(p.community.vk;as vk){
               <sf-analytics [group]="p.community.id" [today]="moscowToday()" [updated]="vk.updated"

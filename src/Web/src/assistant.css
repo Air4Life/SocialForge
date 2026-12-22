@@ -1,0 +1,11 @@
+:host,.inset,article,details[open]{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;overflow-wrap:anywhere}
+article{border-top:1px solid var(--edge);padding-top:16px;gap:10px}
+summary{cursor:pointer;color:var(--accent);font-weight:600}
+pre,strong{white-space:pre-wrap;overflow-wrap:anywhere}
+pre{margin:0;font:inherit;line-height:1.55;background:var(--soft);border-radius:12px;padding:14px;max-height:30rem;overflow:auto}
+details pre{font:13px/1.5 monospace}
+h3{margin:0;font-size:14px}
+.actions,.line{flex-wrap:wrap}
+.actions select{width:auto;max-width:100%;min-width:0}
+textarea{width:100%;resize:vertical}
+[role=alert]{color:#be5036}

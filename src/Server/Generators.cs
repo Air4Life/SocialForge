@@ -59,7 +59,7 @@ public sealed class ChatGptGenerator(ChatGptSession session, IHttpClientFactory 
         return result;
     }
 
-    public async Task<string> Generate(TextRequest input, CancellationToken ct)
+    public static (string Instructions,string Input) Compose(TextRequest input)
     {
         var prompt = input.Prompt?.Trim();
         if (prompt is not {Length: > 0 and <= 2500} || input.Draft?.Length > 5000
@@ -82,6 +82,12 @@ public sealed class ChatGptGenerator(ChatGptSession session, IHttpClientFactory 
             instructions = prompt;
             prompt = data;
         }
+        return (instructions,prompt);
+    }
+
+    public async Task<string> Generate(TextRequest input, CancellationToken ct)
+    {
+        var (instructions,prompt) = Compose(input);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
         using var client = factory.CreateClient("chatgpt");
@@ -136,6 +142,7 @@ public static class GeneratorRoutes
         });
         var chat = routes.MapGroup("/chatgpt");
         Insights.Map(chat);
+        Assistant.Map(chat);
         chat.MapGet("/status", (ChatGptSession session, CancellationToken ct) => session.Status(ct));
         chat.MapPost("/start", async (HttpContext ctx, ChatLogin login, ChatGptSession session, CancellationToken ct) =>
             new { url = await session.Start(ctx.User.FindFirst("sid")!.Value, ctx.Request.Headers.Origin.ToString(), login.Profile, ct) });

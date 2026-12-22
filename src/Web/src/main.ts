@@ -5,6 +5,7 @@ import {DatePipe, NgTemplateOutlet} from '@angular/common';
 import {IconComponent} from './icons';
 import {ChatPanel, finishChat} from './chat';
 import {ChatError} from './chat-api';
+import {Assistant} from './assistant';
 import {Analytics} from './analytics';
 import {WritingDialog} from './writing';
 
@@ -38,10 +39,10 @@ interface Check {
 }
 interface Plan {history?:VkDay[]; community:Community; posts:Post[]; checks:Check[]}
 type Filter = 'all' | Post['state'];
-type Page = 'analytics'|'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
+type Page = 'assistant'|'analytics'|'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
 
 @Component({
-  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel, WritingDialog, Analytics], templateUrl:'./main.html'
+  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel, WritingDialog, Analytics, Assistant], templateUrl:'./main.html'
 })
 class Workspace {
   auth = signal(false);
@@ -131,9 +132,9 @@ class Workspace {
   modes:{key:VkMode;label:string}[] = [
     {key:'manual',label:'Вручную'}, {key:'sync',label:'Синхронизация'}, {key:'auto',label:'По расписанию'}
   ];
-  pageTitles = {analytics:'Аналитика',vk:'ВКонтакте',home:'Обзор',groups:'Сообщества',plan:'Контент-план',checks:'Автоматизация',settings:'Настройки',editor:'Новая публикация',create:'Добавить сообщество'};
+  pageTitles = {assistant:'ИИ-ассистент',analytics:'Аналитика',vk:'ВКонтакте',home:'Обзор',groups:'Сообщества',plan:'Контент-план',checks:'Автоматизация',settings:'Настройки',editor:'Новая публикация',create:'Добавить сообщество'};
   nav: {id:Page; icon:string}[] = [
-    {id:'home',icon:'grid'}, {id:'groups',icon:'users'}, {id:'plan',icon:'cal'}, {id:'analytics',icon:'chart'}, {id:'checks',icon:'sliders'}, {id:'vk',icon:'vk'}
+    {id:'home',icon:'grid'}, {id:'groups',icon:'users'}, {id:'plan',icon:'cal'}, {id:'analytics',icon:'chart'}, {id:'assistant',icon:'dialog'}, {id:'checks',icon:'sliders'}, {id:'vk',icon:'vk'}
   ];
   now = signal(Date.now());
   today = computed(()=>this.midnight(this.now()));

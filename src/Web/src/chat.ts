@@ -46,6 +46,7 @@ export class ChatPanel {
   });
   useProfile=false;
   useHistory=false;
+  useAssistant=false;
   missingDefault=computed(()=>{
     const saved=this.writing()?.settings.defaultModel;
     return !!saved&&!this.models().some(m=>m.slug===saved);
@@ -119,9 +120,10 @@ export class ChatPanel {
     if(!this.account()?.enabled||!this.prompt.trim()||!this.model)return;
     void this.run(async()=>{
       const view=this.writing();
-      const writing=view&&this.group&&(this.useProfile||this.useHistory)?{
+      const writing=view&&this.group&&(this.useProfile||this.useHistory||this.useAssistant)?{
         communityId:this.group.id,revision:view.settings.revision,
         useProfile:this.useProfile,useHistory:this.useHistory,
+        useAssistant:this.useAssistant||undefined,
         excerpts:this.useHistory?view.excerpts:undefined
       }:undefined;
       const result=await chatRequest<{text:string}>('generate',{

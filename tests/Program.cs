@@ -33,6 +33,8 @@ await db.SaveChangesAsync();
 db.ChangeTracker.Clear();
 // Reproduce the published pre-VK schema with a saved plan.
 await db.Database.ExecuteSqlRawAsync("""
+    DROP TABLE "AssistantTurns";
+    ALTER TABLE "Communities" DROP COLUMN "AssistantMemory";
     DROP TABLE "VkGrants";
     DROP TABLE "VkReports";
     ALTER TABLE "Communities" DROP COLUMN "VkBinding", DROP COLUMN "VkMode", DROP COLUMN "VkData",
@@ -41,6 +43,8 @@ await db.Database.ExecuteSqlRawAsync("""
     """);
 await VkSchema.Upgrade(db);
 await VkSchema.Upgrade(db);
+await Assistant.Upgrade(db);
+await Assistant.Upgrade(db);
 await WritingProfiles.Upgrade(db);
 await WritingProfiles.Upgrade(db);
 await PartnerTests.Run(db);

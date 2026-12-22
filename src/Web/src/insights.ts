@@ -26,6 +26,7 @@ export class Insights {
   selected=signal('');
   current=computed(()=>this.history().find(i=>i.id===this.selected())??this.history()[0]);
   models=signal<Model[]>([]);
+  useContext=true;
   profile='';
   model='';
   private controller=new AbortController();
@@ -73,7 +74,7 @@ export class Insights {
       this.generating.set(true);
       const {from:start,to:end}=this.range();
       const row=await chatRequest<Insight>(this.path(),{
-        profile:this.profile,model:this.model,start,end,compare:this.compare()
+        profile:this.profile,model:this.model,start,end,compare:this.compare(),useContext:this.useContext
       },signal);
       this.history.update(items=>[row,...items].slice(0,30));
       this.selected.set(row.id);

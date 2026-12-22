@@ -1,0 +1,53 @@
+<section class="panel inset">
+  <details>
+    <summary>Память группы · {{saved.length}} / 4000</summary>
+    <small>Эти сведения доступны во всех четырёх темах. Укажите аудиторию, стиль и цели. Не добавляйте ключи и пароли.</small>
+    <textarea aria-label="Память группы" rows="5" maxlength="4000" [(ngModel)]="memory" [disabled]="busy()"></textarea>
+    <div class="actions">
+      <button class="primary" [disabled]="busy()||memory===saved" (click)="save(memory)">Сохранить память</button>
+      <button class="secondary" [disabled]="busy()||memory===saved" (click)="memory=saved">Отменить</button>
+      <button class="text" [disabled]="busy()||!saved" (click)="save('')">Очистить память</button>
+    </div>
+    <small>Изменения действуют для новых запросов. В старых запросах и ответах могут остаться прежние сведения.</small>
+  </details>
+  <div class="actions">
+    @for(t of topics;track t[0]){
+      <button [class]="topic===t[0]?'primary':'secondary'" [attr.aria-pressed]="topic===t[0]" [disabled]="busy()" (click)="open(t[0])">{{t[1]}}</button>
+    }
+  </div>
+  <textarea aria-label="Сообщение ассистенту" rows="3" maxlength="2500" [(ngModel)]="message" [disabled]="busy()"
+    placeholder="Задайте вопрос или напишите «Запомни, нашу кошку зовут Сима»"></textarea>
+  <div class="actions">
+    @if(models().length){
+      <select aria-label="Модель диалога" [(ngModel)]="model" [disabled]="busy()">
+        @for(m of models();track m.slug){<option [value]="m.slug">{{m.name}}</option>}
+      </select>
+    }
+    <button class="primary" [disabled]="busy()||!message.trim()||saved!==memory||(!note()&&!model)" (click)="send()">{{note()?'Добавить в память':'Отправить'}}</button>
+  </div>
+  @if(memory!==saved){<small>Сохраните или отмените изменения памяти перед отправкой.</small>}
+  @if(!model&&!busy()){<small>Для диалога подключите ChatGPT в настройках.</small>}
+  @if(note()){<small>Запись в память выполняется локально без обращения к модели.</small>}
+  @else {<small>В OpenAI уйдут сообщение, цель, память и выдержки из этой темы{{topic==='analytics'?', включая прошлые отчёты':''}}. Запрос расходует лимит ChatGPT. История хранится в SocialForge.</small>}
+  @if(error()){<p role="alert">{{error()}}</p>}
+  @if(info()||busy()){<small role="status">{{busy()?'Загрузка…':info()}}</small>}
+</section>
+<section class="panel inset">
+  <div class="line"><h2>История диалога</h2>
+    @if(turns().length){<button class="text" (click)="clear()" [disabled]="busy()">Очистить диалог</button>}
+  </div>
+  @for(t of turns();track t.id){
+    <article>
+      <small>{{t.created|date:'dd.MM.yyyy HH:mm'}} · {{t.model}}</small>
+      <strong>{{t.label}}</strong>
+      @if(t.invalid){<small>Неполный отчёт, исключён из контекста</small>}
+      <pre>{{t.insightId?readable(t.answer):t.answer}}</pre>
+      <details>
+        <summary>Что отправили в OpenAI</summary>
+        <h3>Инструкции</h3><pre>{{t.instructions}}</pre>
+        <h3>Входные данные</h3><pre>{{readable(t.payload)}}</pre>
+      </details>
+    </article>
+  } @empty { @if(!busy()){<small>В этой теме ещё нет сообщений.</small>} }
+  @if(more){<button class="secondary" [disabled]="busy()" (click)="open(topic,true)">Показать более ранние</button>}
+</section>
