@@ -42,6 +42,7 @@ public sealed class PlanWorker(Store db) : IJob
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        await Growth.Tick(db,ct);
         await File.WriteAllTextAsync("/tmp/heartbeat", now.ToString("O"), ct);
     }
 }

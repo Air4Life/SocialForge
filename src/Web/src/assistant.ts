@@ -1,3 +1,4 @@
+import type {Source} from './growth';
 import {Component,effect,untracked,input,output,signal} from '@angular/core';
 import {Markdown} from './markdown';
 import {ContextOptions} from './context-options';
@@ -25,6 +26,7 @@ interface HistoryPage {memory:string; items:Turn[]; more:boolean;reports:Report[
 })
 export class Assistant {
   group=input.required<string>();
+  develop=output<Source>();
   expired=output<void>();
   topics=[['analytics','Аналитика'],['content','Контент'],['growth','Развитие'],['media','Медиа']];
   topic='analytics';

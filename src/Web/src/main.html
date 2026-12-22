@@ -528,22 +528,32 @@
             </div>
           }
           @if(page()==='assistant'){
-            <sf-assistant [group]="p.community.id" (expired)="chatExpired()"/>
+            <sf-assistant (develop)="develop($event)" [group]="p.community.id" (expired)="chatExpired()"/>
           }
           @if(page()==='analytics'){
             @if(p.community.vk;as vk){
-              <sf-analytics [group]="p.community.id" [today]="moscowToday()" [updated]="vk.updated"
+              <sf-analytics (develop)="develop($event)" [group]="p.community.id" [today]="moscowToday()" [updated]="vk.updated"
                 [issue]="p.community.vkError||vk.statsError" [busy]="busy()" (sync)="vkAction('sync')" (expired)="chatExpired()"/>
             } @else {
-              <sf-insights [group]="p.community.id" [range]="{from:moscowToday(),to:moscowToday(),title:'сегодня'}" [available]="false" [compare]="false" (expired)="chatExpired()"/>
+              <sf-insights (develop)="develop($event)" [group]="p.community.id" [range]="{from:moscowToday(),to:moscowToday(),title:'сегодня'}" [available]="false" [compare]="false" (expired)="chatExpired()"/>
               <section class="panel empty"><h2>Подключите сообщество ВК</h2>
                 <p>После синхронизации здесь появятся дневные отчёты и сравнение форматов.</p>
                 <button class="primary" (click)="connectPage()">Подключить ВК</button>
               </section>
             }
           }
+          @if(page()==='growth'){
+            <sf-growth [group]="p.community.id" [today]="moscowToday()" [source]="source" [focus]="focusTask" [posts]="p.posts"
+              (draft)="prepare($event)" (analytics)="go('analytics')" (plan)="showPlan('all')" (expired)="chatExpired()"/>
+          }
           @if(page()==='editor'){
-            <sf-chat [editor]="true" [group]="p.community" [draft]="body" (insert)="body=$event" (settings)="go('settings')" (expired)="chatExpired()"/>
+            @if(origin;as t){
+              <section class="panel inset"><div class="line"><h2>Из задачи «Развития»</h2>
+                <button class="text" (click)="origin=null">Отвязать задачу</button></div>
+                <p>{{t.title}}</p><small>Напишите пост вручную или проверьте задание в помощнике. Сохранение черновика не закрывает задачу.</small>
+              </section>
+            }
+            <sf-chat [editor]="true" [brief]="origin?.title??''" [group]="p.community" [draft]="body" (insert)="body=$event" (settings)="go('settings')" (expired)="chatExpired()"/>
             <form class="panel inset" (ngSubmit)="draft()">
               <h2>{{p.community.name}}</h2>
               <label>Текст публикации<textarea name="body" placeholder="Напишите текст поста" rows="7" required maxlength="5000" [(ngModel)]="body"></textarea></label>
@@ -607,7 +617,9 @@
                     <div class="line post">
                       <div class="postbody">
                         @if(page()==='home'){<button class="truncate" (click)="showPlan(post.state)">{{post.body}}</button>}
-                        @else{<p>{{post.body}}</p>}
+                        @else{<p>{{post.body}}</p>
+                          @if(post.growthId;as id){<button class="text" (click)="showTask(id)">К задаче развития</button>}
+                        }
                         <small>{{post.plannedAt | date:'dd.MM.yyyy · HH:mm'}}</small>
                       </div>
                       <span class="badge" [attr.data-state]="post.delivery==='none'?post.state:post.delivery" [class.attention]="needsAttention(post)">{{statusLabel(post)}}</span>

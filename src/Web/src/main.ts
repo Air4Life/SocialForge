@@ -6,6 +6,7 @@ import {IconComponent} from './icons';
 import {ChatPanel, finishChat} from './chat';
 import {ChatError} from './chat-api';
 import {Assistant} from './assistant';
+import {Growth,GrowthTask,Source} from './growth';
 import {Insights} from './insights';
 import {Analytics} from './analytics';
 import {WritingDialog} from './writing';
@@ -34,7 +35,7 @@ interface Community {
   id:string; name:string; vkId:number|null; goal:number;
   intervalHours:number; nextCheck:string|null;
 }
-interface Post {id:string; body:string; plannedAt:string; state:'draft'|'review'|'approved';
+interface Post {growthId?:string|null;id:string; body:string; plannedAt:string; state:'draft'|'review'|'approved';
   delivery:'none'|'queued'|'sending'|'published'|'failed'|'unknown'; deliveryError:string|null; wallId:number|null}
 interface Check {
   id:string; createdAt:string; finishedAt:string|null; scheduled:boolean;
@@ -42,10 +43,10 @@ interface Check {
 }
 interface Plan {history?:VkDay[]; community:Community; posts:Post[]; checks:Check[]}
 type Filter = 'all' | Post['state'];
-type Page = 'assistant'|'analytics'|'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
+type Page = 'growth'|'assistant'|'analytics'|'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
 
 @Component({
-  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel, WritingDialog, Analytics, Assistant, Insights], templateUrl:'./main.html'
+  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel, WritingDialog, Analytics, Assistant, Insights, Growth], templateUrl:'./main.html'
 })
 class Workspace {
   auth = signal(false);
@@ -141,9 +142,12 @@ class Workspace {
   modes:{key:VkMode;label:string}[] = [
     {key:'manual',label:'Вручную'}, {key:'sync',label:'Синхронизация'}, {key:'auto',label:'По расписанию'}
   ];
-  pageTitles = {assistant:'ИИ-ассистент',analytics:'Аналитика',vk:'ВКонтакте',home:'Обзор',groups:'Сообщества',plan:'Контент-план',checks:'Автоматизация',settings:'Настройки',editor:'Новая публикация',create:'Добавить сообщество'};
+  source:Source|null=null;
+  focusTask='';
+  origin:GrowthTask|null=null;
+  pageTitles = {growth:'Развитие',assistant:'ИИ-ассистент',analytics:'Аналитика',vk:'ВКонтакте',home:'Обзор',groups:'Сообщества',plan:'Контент-план',checks:'Автоматизация',settings:'Настройки',editor:'Новая публикация',create:'Добавить сообщество'};
   nav: {id:Page; icon:string}[] = [
-    {id:'home',icon:'grid'}, {id:'groups',icon:'users'}, {id:'plan',icon:'cal'}, {id:'analytics',icon:'chart'}, {id:'assistant',icon:'dialog'}, {id:'checks',icon:'sliders'}, {id:'vk',icon:'vk'}
+    {id:'home',icon:'grid'}, {id:'groups',icon:'users'}, {id:'plan',icon:'cal'}, {id:'analytics',icon:'chart'}, {id:'growth',icon:'check'}, {id:'assistant',icon:'dialog'}, {id:'checks',icon:'sliders'}, {id:'vk',icon:'vk'}
   ];
   now = signal(Date.now());
   today = computed(()=>this.midnight(this.now()));
@@ -232,7 +236,19 @@ class Workspace {
     this.dark.update(x=>!x);
     try{localStorage.setItem('sf-theme',this.dark()?'dark':'light')}catch{}
   }
+  develop(source:Source){
+    this.source=source;this.focusTask='';this.go('growth');
+  }
+  prepare(task:GrowthTask){
+    if(task.communityId!==this.plan()?.community.id)return;
+    if(this.body.trim()&&!confirm('Заменить несохранённый текст в редакторе?'))return;
+    this.body='';this.when='';this.origin=task;
+    this.go('editor');
+  }
+  showTask(id:string){this.focusTask=id;this.source=null;this.go('growth')}
   go(target:Page){
+    if(target!=='growth'){this.source=null;this.focusTask=''}
+    if(target!=='editor'&&!this.body.trim())this.origin=null;
     if(target!=='settings')this.chatWelcome.set(false);
     this.menu.set(false);this.page.set(target);this.error.set('');
     this.filter.set('all');this.selectedDay.set(null);window.scrollTo(0,0);
@@ -249,7 +265,7 @@ class Workspace {
       body:JSON.stringify(data)
     });
     if(!res.ok){
-      if((path.startsWith('vk/')||path==='communities') && (res.status===400 || res.status===409)){
+      if((path.startsWith('vk/')||path==='communities'||path.endsWith('/posts')) && (res.status===400 || res.status===409)){
         const failure=await res.json().catch(()=>null);
         if(failure?.message)throw new VkRequestError(failure.message,failure.vkCode);
       }
@@ -294,6 +310,7 @@ class Workspace {
   private async read(id:string){
     const result=await this.request<Plan>('communities/'+id);
     if(this.plan()?.community.id!==id || !result.community.vk)this.reportDate.set(null);
+    if(this.origin?.communityId!==id)this.origin=null;
     this.plan.set(result);
     this.groups.update(rows=>rows.map(g=>g.id===id?result.community:g));
     this.now.set(Date.now());
@@ -500,7 +517,7 @@ class Workspace {
     if(!id)return;
     void this.run(async()=>{
       await this.request('communities/'+id+'/'+action,data);
-      if(action==='posts'){this.body='';this.when='';this.showPlan('all')}
+      if(action==='posts'){this.origin=null;this.body='';this.when='';this.showPlan('all')}
       await this.read(id);
     });
   }
@@ -529,7 +546,7 @@ class Workspace {
     if(!this.when||Date.parse(this.when)<=Date.now()){
       this.error.set('Выберите будущее время.');return;
     }
-    this.change('posts',{body:this.body,plannedAt:new Date(this.when).toISOString()});
+    this.change('posts',{growthId:this.origin?.id,body:this.body,plannedAt:new Date(this.when).toISOString()});
   }
 }
 bootstrapApplication(Workspace).catch(console.error);

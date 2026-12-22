@@ -18,6 +18,7 @@ export class ChatPanel {
   @Input() editor=false;
   @Input() group?:{id:string;name:string};
   @Input() draft='';
+  @Input() brief='';
   @Input() welcome=false;
   @ViewChild('intro') intro?:ElementRef<HTMLDialogElement>;
   insert=output<string>();
@@ -53,7 +54,13 @@ export class ChatPanel {
   });
   private controller=new AbortController();
 
-  ngOnInit(){if(!this.editor)this.load()}
+  ngOnInit(){
+    if(!this.editor)this.load();
+    else if(this.brief){
+      this.prompt=('Подготовь один пост ВК по задаче. Не упоминай внутренние метрики и не выдумывай факты.\n'+this.brief).slice(0,2500);
+      this.toggle();
+    }
+  }
   ngAfterViewInit(){if(this.welcome)this.intro?.nativeElement.showModal()}
   ngOnDestroy(){this.controller.abort()}
 

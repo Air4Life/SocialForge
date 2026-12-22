@@ -73,9 +73,10 @@
           <h3>Рекомендации</h3>
           @for(action of r.actions;track $index){
             <div [class.completed]="done(r,$index)">{{done(r,$index)?'✓':'○'}} {{action}}</div>
+              <button class="text develop" (click)="develop.emit({reportId:r.id,kind:'action',position:$index,title:action,completedAlready:done(r,$index)})">В развитие</button>
           }
           <h3>Идеи для публикаций</h3>
-          <ul>@for(idea of r.ideas;track $index){<li>{{idea}}</li>}</ul>
+          <ul>@for(idea of r.ideas;track $index){<li>{{idea}} <button class="text develop" (click)="develop.emit({reportId:r.id,kind:'idea',position:$index,title:idea})">В развитие</button></li>}</ul>
           <button class="secondary" [disabled]="busy()" (click)="selected.set(t);messageBox.focus()">Обсудить отчёт</button>
         </div>
       } @else {
@@ -108,7 +109,7 @@
   @if(memory!==saved){<small>Сохраните или отмените изменения памяти перед отправкой.</small>}
   @if(!model&&!busy()){<small>Для диалога подключите ChatGPT в настройках.</small>}
   @if(note()){<small>Запись в память выполняется локально без обращения к модели.</small>}
-  @else {<small>В OpenAI уйдут сообщение, цель, память, наблюдения и выдержки из этой темы{{topic==='analytics'?', включая прошлые отчёты':''}}. Запрос расходует лимит ChatGPT. История хранится в SocialForge.</small>}
+  @else {<small>В OpenAI уйдут сообщение, цель, память, наблюдения и выдержки из этой темы{{topic==='analytics'?', включая прошлые отчёты и задачи':topic==='growth'?', включая задачи':''}}. Запрос расходует лимит ChatGPT. История хранится в SocialForge.</small>}
   @if(error()){<p role="alert">{{error()}}</p>}
   @if(info()||busy()){<small role="status">{{busy()?'Загрузка…':info()}}</small>}
 </section>

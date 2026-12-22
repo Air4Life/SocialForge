@@ -1,3 +1,4 @@
+import type {Source} from './growth';
 import {Component,computed,effect,input,output,signal} from '@angular/core';
 import {Markdown} from './markdown';
 import {ContextOptions} from './context-options';
@@ -19,6 +20,7 @@ export class Insights {
   range=input.required<{from:string;to:string;title:string}>();
   available=input.required<boolean>();
   compare=input.required<boolean>();
+  develop=output<Source>();
   expired=output<void>();
   open=signal(false);
   busy=signal(false);
@@ -88,6 +90,7 @@ export class Insights {
   }
   checked(row:Insight,i:number){return !!(row.done&(1<<i))}
   mark(row:Insight,index:number){
+    if(this.checked(row,index)&&!confirm('Снять отметку? Если есть задача, её проверка и результаты будут сброшены.'))return;
     void this.run(async signal=>{
       const updated=await chatRequest<Insight>(this.path()+'/'+row.id,{index,completed:!this.checked(row,index)},signal);
       this.history.update(list=>list.map(r=>r.id===row.id?updated:r));

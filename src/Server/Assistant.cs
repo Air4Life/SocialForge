@@ -49,13 +49,17 @@ public static class Assistant
             reply=Clip(t.Answer,i<4?950:160)}).Reverse();
         var knowledge=await GroupKnowledge.Notes(db,c.Id).Take(8)
             .Select(x=>new {x.Start,x.End,x.Evidence,hypothesis=x.Hypothesis,ownerEdited=x.Edited}).ToArrayAsync(ct);
-        if(topic!="analytics")return new {c.Goal,memory=c.AssistantMemory,knowledge,dialogue};
+        var experiments=topic is "analytics" or "growth"?await db.GrowthTasks.AsNoTracking()
+            .Where(t=>t.CommunityId==c.Id).OrderByDescending(t=>t.Created).Take(8)
+            .Select(t=>new {title=t.Title.Substring(0,320),t.State,t.Metric,t.Days,t.Target,t.Completed,
+                t.Before,t.After,t.BeforeCount,t.AfterCount}).ToArrayAsync(ct):null;
+        if(topic!="analytics")return new {c.Goal,memory=c.AssistantMemory,knowledge,dialogue,experiments};
         var reports=await (from t in History(db,c.Id,topic)
                            join r in db.Insights.AsNoTracking() on t.InsightId equals (Guid?)r.Id
                            where r.CommunityId==c.Id && (r.VkId==c.VkId || r.VkId==0)
                            orderby t.Created descending
                            select new {t.Payload,r.Start,r.End,r.Findings,r.Actions,r.Done}).Take(3).ToArrayAsync(ct);
-        return new {c.Goal,memory=c.AssistantMemory,knowledge,dialogue,reports=reports.Select(r=>{
+        return new {c.Goal,memory=c.AssistantMemory,knowledge,dialogue,experiments,reports=reports.Select(r=>{
             var current=JsonSerializer.Deserialize<JsonElement>(r.Payload).GetProperty("current");
             return new {r.Start,r.End,views=current.GetProperty("views"),reach=current.GetProperty("avgDailyReach"),
                 findings=Clip(r.Findings,700),actions=r.Actions.Select((a,i)=>new {step=Clip(a,300),done=(r.Done&(1<<i))!=0})};

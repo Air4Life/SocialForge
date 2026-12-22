@@ -1,3 +1,4 @@
+import type {Source} from './growth';
 import {Insights} from './insights';
 import {Component,computed,effect,input,output,signal} from '@angular/core';
 import {FormsModule} from '@angular/forms';
@@ -42,6 +43,7 @@ export class Analytics {
   issue=input<string|null>(null);
   busy=input(false);
   sync=output<void>();
+  develop=output<Source>();
   expired=output<void>();
   presets=['Сегодня','Вчера','7 дней','30 дней','90 дней','Этот месяц','Прошлый месяц','Свой период'];
   tabs=['Общее','Аудитория','Контент','Вовлечённость'];

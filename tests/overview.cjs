@@ -30,6 +30,7 @@ async function verify(browser) {
   let active = false;
   const generated = [];
   const insights=[];
+  const tasks=[];
   let removed=false,purged=false;
   let writing = {settings:{revision:'v0',topic:'',audience:'',tone:'',style:'',restrictions:'',examples:'',
     defaultModel:'',useHistory:false},excerpts:[]};
@@ -82,6 +83,23 @@ async function verify(browser) {
         }});
         return route.fulfill({json:{text:'Подготовленный текст'}});
       }
+    }
+    if(path==='/api/communities/group/growth'){
+      if(req.method()==='GET')return route.fulfill({json:tasks});
+      const data=req.postDataJSON();
+      if(data.reportId!=='saved'||data.position!==0||data.kind!=='idea'||data.target!==20)errors.push('Incorrect source');
+      tasks.push({...data,id:'growth1',communityId:'group',title:'Кухня',state:'planned',revision:'r1'});
+      return route.fulfill({json:tasks[0]});
+    }
+    if(path==='/api/communities/group/growth/growth1'){
+      Object.assign(tasks[0],{state:req.postDataJSON().state,completed:vkDate(0),before:null,after:null,beforeCount:0,afterCount:0});
+      return route.fulfill({json:tasks[0]});
+    }
+    if(path==='/api/communities/group/posts' && req.method()==='POST'){
+      const data=req.postDataJSON();
+      if(data.growthId!=='growth1'||data.body!=='Тестовый черновик')errors.push('Draft link');
+      plan.posts.push({...data,id:'linked',state:'draft',delivery:'none',wallId:null});
+      return route.fulfill({json:plan.posts.at(-1)});
     }
     if (path === '/api/communities/group/writing') {
       if(req.method()==='PUT'){
@@ -364,6 +382,23 @@ async function verify(browser) {
   await assistant.getByText(/"goal"/).waitFor();
   await page.setViewportSize({width:320,height:800});
   assert(await assistant.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await assistant.locator('.report li').getByText('В развитие').click();
+  const growth=page.locator('sf-growth');
+  await growth.getByLabel('Цель за период').fill('20');
+  assert(await growth.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  page.once('dialog',d=>d.accept());
+  await growth.getByText('Создать и открыть редактор').click();
+  assert((await page.getByLabel('Задание для ChatGPT').inputValue()).includes('Кухня'));
+  assert.equal(generated.length,5);
+  await field.fill('Тестовый черновик');
+  await page.locator('input[name=when]').fill(stamp);
+  await page.getByText('Сохранить черновик',{exact:true}).click();
+  await page.getByText('К задаче развития',{exact:true}).click();
+  await growth.getByText(/Черновик · Тестовый черновик/).waitFor();
+  await growth.getByText('Выполнено',{exact:true}).click();
+  await growth.getByText('Ожидает автоматической проверки').waitFor();
+  assert.equal(tasks.length,1);
+  console.log('PASS: assistant idea, growth task, manual draft approval boundary and tracking');
   await page.setViewportSize({width:1200,height:840});
   await page.locator('nav').getByText('Сообщества',{exact:true}).click();
   const archive=async()=>{

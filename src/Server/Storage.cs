@@ -8,6 +8,7 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
     public DbSet<Community> Communities => Set<Community>();
     public DbSet<AssistantTurn> AssistantTurns => Set<AssistantTurn>();
     public DbSet<Learning> Learnings => Set<Learning>();
+    public DbSet<GrowthTask> GrowthTasks => Set<GrowthTask>();
     public DbSet<Insight> Insights => Set<Insight>();
     public DbSet<VkDailyReport> VkReports => Set<VkDailyReport>();
     public DbSet<VkGrant> VkGrants => Set<VkGrant>();
@@ -35,6 +36,11 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
         b.Entity<AssistantTurn>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<Learning>().HasOne<Community>().WithMany().HasForeignKey(x=>x.CommunityId);
         b.Entity<Learning>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
+        b.Entity<GrowthTask>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
+        b.Entity<GrowthTask>().HasOne<Community>().WithMany().HasForeignKey(x=>x.CommunityId);
+        b.Entity<GrowthTask>().HasOne<Insight>().WithMany().HasForeignKey(x=>x.ReportId);
+        b.Entity<GrowthTask>().Property(x=>x.Revision).IsConcurrencyToken();
+        b.Entity<Post>().HasOne<GrowthTask>().WithMany().HasForeignKey(x=>x.GrowthId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<Insight>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<VkDailyReport>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<Community>().HasIndex(x => x.VkId).IsUnique();
@@ -94,6 +100,7 @@ public sealed class Post
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid CommunityId { get; set; }
+    public Guid? GrowthId {get;set;}
     public required string Body { get; set; }
     public DateTime PlannedAt { get; set; }
     public string State { get; set; } = "draft";
@@ -115,6 +122,6 @@ public sealed class PlanCheck
 
 public record Login(string? Password);
 public record CreateCommunity(string? Name, long? VkId, int Goal);
-public record CreatePost(string? Body, DateTimeOffset PlannedAt);
+public record CreatePost(string? Body, DateTimeOffset PlannedAt, Guid? GrowthId=null);
 public record Schedule(int Hours);
 public record Transition(string? State);

@@ -89,6 +89,29 @@ static class PartnerTests
             json.GetProperty("previous").GetProperty("formats").GetProperty("posts").GetProperty("likes").GetProperty("value").GetDouble()==2);
         Check(!analyst.Data.Contains("Migration") && !analyst.Data.Contains("67890"));
         Check(report.Forecast.Contains("минимум") && (await db.Insights.AsNoTracking().SingleAsync()).Actions.Single()=="Проверить");
+        var inputTask=new GrowthInput(report.Id,"action",0,VkHistory.Today,"reach",3,10);
+        Check(await Growth.Create(db,Guid.NewGuid(),inputTask,default)==null);
+        Check(await Growth.Create(db,legacy.Id,inputTask with { Position=4 },default)==null);
+        var task=(await Growth.Create(db,legacy.Id,inputTask,default))!;
+        Check(task.Title==report.Actions[0] && task.State=="planned");
+        Growth.SetState(task,"done");
+        await db.SaveChangesAsync();
+        await Growth.Tick(db,default);
+        Check(task.Checked!=null && task.After==null && task.NextRun!=null);
+        task.Completed=day;
+        var samples=Enumerable.Range(-3,7).Select(i=>new VkDay(day.AddDays(i).ToDateTime(TimeOnly.MinValue),
+            i==0?999:i<0?0:12,null,1,i==2?null:0)).ToArray();
+        Growth.Measure(task,samples,day.AddDays(3));
+        Check(task.Before==0 && task.AfterCount==2 && task.After==null);
+        Growth.Measure(task,samples,day.AddDays(4));
+        Check(task.Before==0 && task.After==12 && task.NextRun==null);
+        task.Metric="net";
+        Growth.Measure(task,samples,day.AddDays(4));
+        Check(task.Before==3 && task.AfterCount==2 && task.After==null);
+        Growth.SetState(task,"working");
+        Check(task.Completed==null && task.Before==null && task.After==null && task.NextRun==null);
+        await db.SaveChangesAsync();
+        Console.WriteLine("PASS: growth report isolation, worker, full Moscow days, zeros and missing values");
         var turn=await db.AssistantTurns.AsNoTracking().SingleAsync();
         Check(turn.InsightId==report.Id && turn.Payload==analyst.Data && turn.Answer==analyst.Answer);
         var note=await db.Learnings.AsNoTracking().SingleAsync();
@@ -127,7 +150,7 @@ static class PartnerTests
         group.VkBinding="test";
         group.Vk=group.Vk! with {GroupKey=true,Posts=[new WallEntry(19,"published-text",now,110,4,0,1)]};
         group.WritingJson=JsonSerializer.Serialize(new WritingProfile(Topic:"topic-test",Examples:"private-sample"));
-        db.Posts.Add(new Post {CommunityId=group.Id,Body="queue-private",State="approved",PlannedAt=now.AddDays(1),Delivery="queued"});
+        db.Posts.Add(new Post {CommunityId=group.Id,GrowthId=task.Id,Body="queue-private",State="approved",PlannedAt=now.AddDays(1),Delivery="queued"});
         db.Posts.Add(new Post {CommunityId=group.Id,Body="draft-private",PlannedAt=now.AddDays(1)});
         db.Posts.Add(new Post {CommunityId=group.Id,Body="queue",State="approved",PlannedAt=now,Delivery="queued"});
         db.Checks.Add(new PlanCheck {CommunityId=group.Id});
@@ -157,7 +180,7 @@ static class PartnerTests
         Check(!await db.AssistantTurns.IgnoreQueryFilters().AnyAsync() && !await db.Insights.IgnoreQueryFilters().AnyAsync()
             && !await db.VkReports.IgnoreQueryFilters().AnyAsync() && !await db.Checks.IgnoreQueryFilters().AnyAsync()
             && !await db.Posts.IgnoreQueryFilters().AnyAsync(p=>p.CommunityId==group.Id));
-        Check(!await db.Learnings.IgnoreQueryFilters().AnyAsync());
+        Check(!await db.Learnings.IgnoreQueryFilters().AnyAsync() && !await db.GrowthTasks.IgnoreQueryFilters().AnyAsync());
         db.ChangeTracker.Clear();
         var empty=new Community {Name="Blank"};
         db.Add(empty);

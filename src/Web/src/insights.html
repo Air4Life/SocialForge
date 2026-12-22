@@ -6,7 +6,7 @@
   @if(open()){
     <small>В OpenAI уйдут цель и сводные показатели всех форматов за {{range().title}}{{compare()?' и предыдущий период':''}}. Запрос и ответ сохранятся в диалоге «Аналитика». Запрос расходует лимит ChatGPT.</small>
     @if(models().length){
-      <label class="action"><input type="checkbox" [(ngModel)]="useContext" [disabled]="busy()"> Передать также память группы, наблюдения, выдержки из диалога «Аналитика» и прошлых отчётов с отметками о выполнении</label>
+      <label class="action"><input type="checkbox" [(ngModel)]="useContext" [disabled]="busy()"> Передать также память группы, задачи, наблюдения, выдержки из диалога «Аналитика» и прошлых отчётов с отметками о выполнении</label>
       <sf-context [(group)]="useGroup" [(plan)]="includePlan" [busy]="busy()"/>
       @if(available()){
         <label class="action"><input type="checkbox" [(ngModel)]="learn" [disabled]="busy()"> Сохранить наблюдение в долгосрочную память при наличии данных за завершённые дни</label>
@@ -38,10 +38,11 @@
             @for(action of row.actions;track $index){
               <label class="action"><input type="checkbox" [checked]="checked(row,$index)" [disabled]="busy()" (change)="mark(row,$index)">
                 <span [class.done]="checked(row,$index)">{{action}}</span></label>
+              <button class="text develop" (click)="develop.emit({reportId:row.id,kind:'action',position:$index,title:action,completedAlready:checked(row,$index)})">В развитие</button>
             }
           </div>
           <div><h3>Идеи для контент-плана</h3>
-            <ul>@for(idea of row.ideas;track $index){<li>{{idea}}</li>}</ul>
+            <ul>@for(idea of row.ideas;track $index){<li>{{idea}} <button class="text develop" (click)="develop.emit({reportId:row.id,kind:'idea',position:$index,title:idea})">В развитие</button></li>}</ul>
           </div>
         </div>
       </div>

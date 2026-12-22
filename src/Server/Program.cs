@@ -98,6 +98,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await Insights.Upgrade(store);
     await Assistant.Upgrade(store);
     await GroupKnowledge.Upgrade(store);
+    await Growth.Upgrade(store);
 }
 
 app.Use(async (http, next) =>
@@ -156,6 +157,7 @@ api.MapPost("/communities", async (CreateCommunity input, Store db, Cancellation
 
 var groups = api.MapGroup("/communities/{id:guid}");
 groups.MapWriting();
+Growth.Map(groups);
 groups.MapGet("/analytics", async (Guid id, DateOnly from, DateOnly to, Store db, CancellationToken ct) =>
 {
     if (from.Year<2000 || to<from || to>VkHistory.Today || to.DayNumber-from.DayNumber>=366)
@@ -183,7 +185,10 @@ groups.MapPost("/posts", async (Guid id, CreatePost input, Store db, Cancellatio
     if (text is not {Length: > 0 and <= 5000} || input.PlannedAt <= DateTimeOffset.UtcNow)
         return Results.BadRequest();
 
-    var post = new Post { CommunityId = id, Body = text, PlannedAt = input.PlannedAt.UtcDateTime };
+    if(input.GrowthId is Guid task && !await db.GrowthTasks.AnyAsync(t=>t.Id==task && t.CommunityId==id &&
+        (t.State=="planned" || t.State=="working"),ct))
+        return Results.Conflict(new {message="Задача закрыта или недоступна. Проверьте раздел «Развитие»."});
+    var post = new Post { CommunityId = id, GrowthId=input.GrowthId, Body = text, PlannedAt = input.PlannedAt.UtcDateTime };
     db.Posts.Add(post);
     await db.SaveChangesAsync(ct);
     return Results.Ok(post);

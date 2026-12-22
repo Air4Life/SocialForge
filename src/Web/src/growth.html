@@ -1,0 +1,86 @@
+@if(error()){<p role="alert">{{error()}}</p>}
+@if(loaded()&&source()&&!match()&&!closed()){
+  <form class="panel inset" #taskForm="ngForm" (ngSubmit)="create(false)">
+    <small>Новая задача из отчёта · {{source()?.kind==='idea'?'Идея публикации':'Рекомендация'}}</small>
+    <h2>{{source()?.title}}</h2>
+    @if(source()?.completedAlready){<small>Рекомендация уже выполнена. Для проверки примем за дату выполнения сегодняшний день по Москве.</small>}
+    <div class="fields">
+      <label>Срок выполнения · МСК<input type="date" name="due" [min]="today()" [(ngModel)]="due" required></label>
+      <label>Показатель группы<select name="metric" [(ngModel)]="metric">
+        @for(o of options;track o[0]){<option [value]="o[0]">{{o[1]}}</option>}
+      </select></label>
+      <label>Период до и после<select name="days" [(ngModel)]="days">
+        @for(d of [3,7,14];track d){<option [ngValue]="d">{{d}} {{d===3?'дня':'дней'}}</option>}
+      </select></label>
+      <label>Цель за период, минимум<input name="target" type="number" min="0" max="2147483647" step="1" placeholder="Необязательно" [(ngModel)]="target"></label>
+    </div>
+    <small>Сравним полные дни до и после отметки «Выполнено». Сам день выполнения исключим. Цель относится к значению после выполнения.</small>
+    <div class="actions">
+      <button class="primary" [disabled]="busy()||!taskForm.valid||due<today()">Создать задачу</button>
+      @if(!source()?.completedAlready){<button type="button" class="secondary" [disabled]="busy()||!taskForm.valid||due<today()" (click)="create(true)">Создать и открыть редактор</button>}
+      <button type="button" class="text" [disabled]="busy()" (click)="closed.set(true)">Отмена</button>
+    </div>
+  </form>
+}
+<section class="panel inset">
+  <div class="line"><h2>Задачи сообщества · {{rows().length}}</h2>
+    <button class="text" [disabled]="busy()" (click)="load()">Обновить список</button>
+  </div>
+  <div class="actions">
+    @for(f of [['all','Все'],['open','Активные'],['done','Выполненные'],['rejected','Отклонённые']];track f[0]){
+      <button class="chip" [class.active]="filter()===f[0]" (click)="filter.set(f[0])">{{f[1]}}</button>
+    }
+  </div>
+  <small>Проверки используют сохранённые отчёты ВК. Для новых данных включите синхронизацию или обновите ВК вручную. Изменения по группе могут зависеть и от других публикаций.</small>
+  @if(busy()){<small role="status">Загрузка…</small>}
+  @for(t of visible();track t.id){
+    <article [class.selected]="match()?.id===t.id">
+      <div class="line">
+        <b>{{states[t.state]}}</b>
+        <small [class.late]="active(t)&&t.due<today()">Срок · {{t.due|date:'dd.MM.yyyy':'UTC'}} МСК</small>
+      </div>
+      <strong>{{t.title}}</strong>
+      <small>{{t.kind==='idea'?'Идея':'Рекомендация'}} №{{t.position+1}} · {{metrics[t.metric]}} · {{t.days}} дн.
+        @if(t.target!==null){ · цель ≥ {{t.target}}}
+      </small>
+      @if(t.completed;as date){
+        <div class="result">
+          <strong>Выполнено {{date|date:'dd.MM.yyyy':'UTC'}}</strong>
+          <div class="fields">
+            <div><small>До · {{shift(date,-t.days)|date:'dd.MM':'UTC'}} – {{shift(date,-1)|date:'dd.MM':'UTC'}}</small>
+              <b>{{t.before??'—'}}</b> · {{t.beforeCount}}/{{t.days}} дн.</div>
+            <div><small>После · {{shift(date,1)|date:'dd.MM':'UTC'}} – {{shift(date,t.days)|date:'dd.MM':'UTC'}}</small>
+              <b>{{t.after??'—'}}</b> · {{t.afterCount}}/{{t.days}} дн.</div>
+          </div>
+          @if(t.before!==null&&t.after!==null){
+            <strong>Изменение · {{delta(t)}}</strong>
+          } @else if(today()<=shift(date,t.days)){
+            <small>Итоги с {{shift(date,t.days+1)|date:'dd.MM.yyyy':'UTC'}} при наличии всех данных ВК.</small>
+          } @else {<small>Для сравнения не хватает дневных показателей ВК.</small>}
+          @if(t.target!==null&&t.after!==null){<b>{{t.after>=t.target?'Цель достигнута':'Цель не достигнута'}}</b>}
+          <div class="line">
+            <small>{{t.checked?'Проверено '+(t.checked|date:'dd.MM HH:mm'):'Ожидает автоматической проверки'}}</small>
+            <button class="text" [disabled]="busy()" (click)="change(t,'check')">Пересчитать</button>
+          </div>
+        </div>
+      }
+      @for(p of linked(t);track $index){
+        <button class="linked" (click)="plan.emit()">{{p.plannedAt|date:'dd.MM HH:mm'}} · {{p.delivery==='published'?'Опубликовано':p.state==='draft'?'Черновик':p.state==='review'?'На согласовании':'Одобрено'}} · {{p.body.slice(0,80)}}</button>
+      }
+      <div class="actions">
+        @if(active(t)){
+          @if(t.state==='planned'){<button class="secondary" [disabled]="busy()" (click)="change(t,'working')">В работу</button>}
+          <button class="primary" [disabled]="busy()" (click)="draft.emit(t)">Подготовить пост</button>
+          <button class="secondary" [disabled]="busy()" (click)="change(t,'done')">Выполнено</button>
+          <button class="text" [disabled]="busy()" (click)="change(t,'rejected')">Отклонить</button>
+        } @else {<button class="text" [disabled]="busy()" (click)="change(t,'working')">Вернуть в работу</button>}
+      </div>
+    </article>
+  } @empty {
+    @if(loaded()&&!busy()){
+      @if(!rows().length){<p>Выберите рекомендацию или идею в отчёте ИИ и нажмите «В развитие».</p>
+        <button class="secondary" (click)="analytics.emit()">К аналитике</button>}
+      @else {<p>Задач с таким статусом нет.</p>}
+    }
+  }
+</section>
