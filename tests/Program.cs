@@ -34,6 +34,7 @@ db.ChangeTracker.Clear();
 // Reproduce the published pre-VK schema with a saved plan.
 await db.Database.ExecuteSqlRawAsync("""
     ALTER TABLE "Communities" DROP COLUMN "RemovedAt", DROP COLUMN "PurgeAt", DROP COLUMN "TrashId";
+    DROP TABLE "Learnings";
     DROP TABLE "AssistantTurns";
     ALTER TABLE "Communities" DROP COLUMN "AssistantMemory";
     DROP TABLE "VkGrants";
@@ -50,6 +51,8 @@ await Assistant.Upgrade(db);
 await Assistant.Upgrade(db);
 await WritingProfiles.Upgrade(db);
 await WritingProfiles.Upgrade(db);
+await GroupKnowledge.Upgrade(db);
+await GroupKnowledge.Upgrade(db);
 await PartnerTests.Run(db);
 await WritingTests.Run(db);
 c = await db.Communities.SingleAsync();

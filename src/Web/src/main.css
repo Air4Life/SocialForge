@@ -281,3 +281,18 @@ a:hover{text-decoration:underline}
 .trash article{border-top:1px solid var(--edge);padding-top:14px}
 .trash small{display:block}
 .trash,.delete-dialog,.communities{overflow-wrap:anywhere}
+sf-markdown{display:block;min-width:0;max-width:100%}
+.sf-markdown{overflow-x:auto;line-height:1.6;overflow-wrap:anywhere}
+.sf-markdown :is(h1,h2,h3,h4){font-size:1.08em;margin:1.2em 0 .45em}
+.sf-markdown :is(h1,h2){font-size:1.2em}
+.sf-markdown :is(p,ol,ul,blockquote,table){margin:.65em 0}
+.sf-markdown :is(ul,ol){padding-left:1.45em}
+.sf-markdown :is(li,li p){margin:.28em 0}
+.sf-markdown blockquote{border-left:3px solid var(--accent);padding-left:14px;color:var(--sub)}
+.sf-markdown table{border-collapse:collapse;font-size:.94em;min-width:60%}
+.sf-markdown th,.sf-markdown td{border:1px solid var(--edge);text-align:left;padding:7px 12px;min-width:6em}
+.sf-markdown th,.sf-markdown code{background:var(--soft)}
+.sf-markdown pre{white-space:pre-wrap}
+.sf-markdown hr{border:0;border-top:1px solid var(--edge)}
+.sf-markdown>:first-child{margin-top:0}
+.sf-markdown>:last-child{margin-bottom:0}

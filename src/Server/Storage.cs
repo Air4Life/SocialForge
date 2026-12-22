@@ -7,6 +7,7 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
 {
     public DbSet<Community> Communities => Set<Community>();
     public DbSet<AssistantTurn> AssistantTurns => Set<AssistantTurn>();
+    public DbSet<Learning> Learnings => Set<Learning>();
     public DbSet<Insight> Insights => Set<Insight>();
     public DbSet<VkDailyReport> VkReports => Set<VkDailyReport>();
     public DbSet<VkGrant> VkGrants => Set<VkGrant>();
@@ -32,6 +33,8 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
         b.Entity<Post>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<PlanCheck>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<AssistantTurn>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
+        b.Entity<Learning>().HasOne<Community>().WithMany().HasForeignKey(x=>x.CommunityId);
+        b.Entity<Learning>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<Insight>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<VkDailyReport>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<Community>().HasIndex(x => x.VkId).IsUnique();

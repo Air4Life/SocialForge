@@ -6,14 +6,18 @@
   @if(open()){
     <small>В OpenAI уйдут цель и сводные показатели всех форматов за {{range().title}}{{compare()?' и предыдущий период':''}}. Запрос и ответ сохранятся в диалоге «Аналитика». Запрос расходует лимит ChatGPT.</small>
     @if(models().length){
-      <label class="action"><input type="checkbox" [(ngModel)]="useContext" [disabled]="busy()"> Передать также память группы, выдержки из диалога «Аналитика» и прошлых отчётов с отметками о выполнении</label>
+      <label class="action"><input type="checkbox" [(ngModel)]="useContext" [disabled]="busy()"> Передать также память группы, наблюдения, выдержки из диалога «Аналитика» и прошлых отчётов с отметками о выполнении</label>
+      <sf-context [(group)]="useGroup" [(plan)]="includePlan" [busy]="busy()"/>
+      @if(available()){
+        <label class="action"><input type="checkbox" [(ngModel)]="learn" [disabled]="busy()"> Сохранить наблюдение в долгосрочную память при наличии данных за завершённые дни</label>
+      }
       <div class="actions">
         <select aria-label="Модель анализа" [(ngModel)]="model" [disabled]="busy()">
           @for(m of models();track m.slug){<option [value]="m.slug">{{m.name}}</option>}
         </select>
-        <button class="primary" [disabled]="busy()||!available()||!model" (click)="analyze()">{{generating()?'Анализируем…':'Проанализировать с ChatGPT'}}</button>
+        <button class="primary" [disabled]="busy()||!model" (click)="analyze()">{{generating()?'Анализируем…':available()?'Проанализировать с ChatGPT':'Составить план запуска'}}</button>
       </div>
-      @if(!available()){<small>Для анализа выберите период с отчётами ВК.</small>}
+      @if(!available()){<small>Нет дневных показателей. Можно составить план запуска без статистики.</small>}
     } @else if(!busy()&&!error()){<small>Для нового анализа подключите ChatGPT в настройках.</small>}
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(busy()&&!generating()){<small role="status">Загрузка…</small>}
@@ -27,7 +31,7 @@
       </label>
       <div class="result">
         <strong>Отчёт за {{row.start|date:'dd.MM.yyyy'}} – {{row.end|date:'dd.MM.yyyy'}} · {{row.compared?'со сравнением':'без сравнения'}}</strong>
-        <p>{{row.findings}}</p>
+        <sf-markdown [text]="row.findings"/>
         <div class="forecast">{{row.forecast}}</div>
         <div class="columns">
           <div><h3>Рекомендации</h3>

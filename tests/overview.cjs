@@ -41,6 +41,12 @@ async function verify(browser) {
     const path = url.pathname;
     if (path.startsWith('/api/generators/chatgpt/')) {
       const name = path.split('/').at(-1);
+      if(name==='knowledge')return route.fulfill({json:{goal:10000,profile:{name:'Demo',wall:[],planned:[]},items:[
+        {id:'note',revision:'rev',start:vkDate(3),end:vkDate(2),created:now,evidence:'Цифры за два дня',hypothesis:'Тестовая гипотеза'}
+      ],more:false}});
+      if(name==='analytics'&&path.includes('/assistant/group/'))return route.fulfill({json:{memory:'',items:[
+        {id:'card',insightId:'saved',model:'two',label:'Анализ недели',answer:'{}',created:now,instructions:'Правила',payload:'{}'}
+      ],more:false,reports:insights}});
       if(path.includes('/assistant/group/')&&req.method()==='GET')
         return route.fulfill({json:{memory:'',items:[],more:false}});
       if(name==='status')return route.fulfill({json:{profiles:active?profiles:[]}});
@@ -50,9 +56,11 @@ async function verify(browser) {
         errors.push('Missing session headers '+name);
       const payload=req.postDataJSON();
       if(name==='memory')return route.fulfill({json:{memory:payload.value}});
-      if(name==='send')return route.fulfill({json:{id:'turn',model:payload.model,label:payload.message,answer:'Совет для группы',created:now,instructions:'Правила',payload:'{"goal":10000}'}});
+      if(name==='edit')return route.fulfill({json:{revision:'rev2'}});
+      if(name==='send'&&(payload.report!=='saved'||!payload.useGroup||payload.includePlan))errors.push('Wrong report or privacy flags');
+      if(name==='send')return route.fulfill({json:{id:'turn',model:payload.model,label:payload.message,answer:'## Совет для группы\n\n| Показатель | Значение |\n| --- | --- |\n| Охват | **7** |\n\n<img src=x onerror=alert(1)>',created:now,instructions:'Правила',payload:'{"goal":10000}'}});
       if(path.endsWith('/insights/group')){
-        if(payload.compare||payload.start!==vkDate(3)||payload.end!==vkDate(2)||payload.model!=='two')errors.push('Wrong analysis options');
+        if(!payload.learn||!payload.useGroup||payload.includePlan||payload.compare||payload.start!==vkDate(3)||payload.end!==vkDate(2)||payload.model!=='two')errors.push('Wrong analysis options');
         insights.unshift({...payload,id:'saved',created:now,findings:'Готовый отчёт',actions:['Снять клип'],ideas:['Кухня'],forecast:'Нет данных',done:0});
         return route.fulfill({json:insights[0]});
       }
@@ -340,10 +348,19 @@ async function verify(browser) {
   await assistantMessage.fill('Запомни, кошка Сима');
   await assistant.getByText('Добавить в память',{exact:true}).click();
   await assistant.getByText('Память группы обновлена.').waitFor();
+  await assistant.locator('summary').filter({hasText:'Долгосрочная память'}).click();
+  await assistant.getByText('Изменить заметку').click();
+  await assistant.getByLabel('Текст наблюдения').fill('Новая гипотеза');
+  await assistant.getByText('Сохранить заметку').click();
+  await assistant.getByText('Заметка владельца').waitFor();
+  await assistant.locator('.report .completed').waitFor();
+  await assistant.getByText('Обсудить отчёт').click();
   await assistantMessage.fill('Что дальше?');
   await assistant.getByText('Отправить',{exact:true}).click();
   await assistant.getByText('Совет для группы').waitFor();
-  await assistant.getByText('Что отправили в OpenAI').click();
+  assert.equal(await assistant.locator('table strong').textContent(),'7');
+  assert.equal(await assistant.locator('sf-markdown img').count(),0);
+  await assistant.getByText('Что отправили в OpenAI').last().click();
   await assistant.getByText(/"goal"/).waitFor();
   await page.setViewportSize({width:320,height:800});
   assert(await assistant.evaluate(el=>el.scrollWidth<=el.clientWidth));

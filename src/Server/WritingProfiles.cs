@@ -16,7 +16,7 @@ public static class WritingProfiles
     public static Task Upgrade(Store db) => db.Database.ExecuteSqlRawAsync(
         """ALTER TABLE "Communities" ADD COLUMN IF NOT EXISTS "WritingJson" text""");
 
-    static WritingProfile Parse(string? json) => json == null ? new() :
+    internal static WritingProfile Parse(string? json) => json == null ? new() :
         JsonSerializer.Deserialize<WritingProfile>(json) ?? throw new JsonException();
 
     static WritingProfile Clean(WritingProfile p)

@@ -29,7 +29,7 @@ static class PartnerTests
     {
         public string Key=>"chatgpt";
         public string Data="";
-        public string Answer="""{"findings":"Отчёт","actions":["Проверить"],"ideas":["Пост"]}""";
+        public string Answer="""{"hypothesis":"test-hypothesis","findings":"Отчёт","actions":["Проверить"],"ideas":["Пост"]}""";
         public Task<List<TextModel>> Models(Guid profile,CancellationToken ct)=>throw new NotSupportedException();
         public Task<string> Generate(TextRequest request,CancellationToken ct)
         {
@@ -82,7 +82,7 @@ static class PartnerTests
         await Insights.Upgrade(db);
         await Insights.Upgrade(db);
         var analyst=new Analyst();
-        var input=new InsightRequest(day,day,true,Guid.NewGuid(),"demo");
+        var input=new InsightRequest(day,day,true,Guid.NewGuid(),"demo",Learn:true);
         var report=await Insights.Analyze(db,legacy.Id,input,analyst,default);
         var json=JsonSerializer.Deserialize<JsonElement>(analyst.Data);
         Check(json.GetProperty("current").GetProperty("views").GetProperty("value").GetDouble()==4 &&
@@ -91,12 +91,17 @@ static class PartnerTests
         Check(report.Forecast.Contains("минимум") && (await db.Insights.AsNoTracking().SingleAsync()).Actions.Single()=="Проверить");
         var turn=await db.AssistantTurns.AsNoTracking().SingleAsync();
         Check(turn.InsightId==report.Id && turn.Payload==analyst.Data && turn.Answer==analyst.Answer);
+        var note=await db.Learnings.AsNoTracking().SingleAsync();
+        Check(note.ReportId==report.Id && note.Hypothesis=="test-hypothesis" && note.Evidence.Contains("Просмотры 4"));
+        await db.Learnings.ExecuteUpdateAsync(s=>s.SetProperty(n=>n.Edited,true).SetProperty(n=>n.Hypothesis,"owner-note"));
+        await GroupKnowledge.Remember(db,report,comparison,"overwrite",default);
+        Check((await db.Learnings.AsNoTracking().SingleAsync()).Hypothesis=="owner-note");
         report.Done=1;
         legacy.AssistantMemory="memory-test";
         await db.Communities.Where(c=>c.Id==legacy.Id).ExecuteUpdateAsync(s=>s.SetProperty(c=>c.AssistantMemory,"memory-test"));
         await db.SaveChangesAsync();
         var isolated=JsonSerializer.Serialize(await Assistant.Context(db,new Community {Name="Other"},"analytics",default));
-        Check(!isolated.Contains("memory-test") && !isolated.Contains("findings"));
+        Check(!isolated.Contains("owner-note") && !isolated.Contains("memory-test") && !isolated.Contains("findings"));
         analyst.Answer="invalid";
         try { await Insights.Analyze(db,legacy.Id,input with {Compare=false},analyst,default); Check(false); }
         catch(GeneratorError) {}
@@ -106,7 +111,7 @@ static class PartnerTests
             context.GetProperty("reports")[0].GetProperty("actions")[0].GetProperty("done").GetBoolean());
         Check(!analyst.Data.Contains("Payload") && await db.AssistantTurns.CountAsync(t=>t.Invalid)==1);
         var content=JsonSerializer.Serialize(await Assistant.Context(db,legacy,"content",default));
-        Check(content.Contains("memory-test") && !content.Contains("findings"));
+        Check(content.Contains("owner-note") && content.Contains("memory-test") && !content.Contains("findings"));
         Console.WriteLine("PASS: assistant archive, shared memory, isolation and action status");
         var last=VkHistory.Today.AddDays(-1);
         var series=Enumerable.Range(0,8).Select(i=>new VkDay(last.AddDays(i-7).ToDateTime(TimeOnly.MinValue),null,null,null,null,10+i)).ToArray();
@@ -120,10 +125,19 @@ static class PartnerTests
         group.NextSync=now;
         group.VkMode="auto";
         group.VkBinding="test";
-        group.Vk=group.Vk! with {GroupKey=true};
+        group.Vk=group.Vk! with {GroupKey=true,Posts=[new WallEntry(19,"published-text",now,110,4,0,1)]};
+        group.WritingJson=JsonSerializer.Serialize(new WritingProfile(Topic:"topic-test",Examples:"private-sample"));
+        db.Posts.Add(new Post {CommunityId=group.Id,Body="queue-private",State="approved",PlannedAt=now.AddDays(1),Delivery="queued"});
+        db.Posts.Add(new Post {CommunityId=group.Id,Body="draft-private",PlannedAt=now.AddDays(1)});
         db.Posts.Add(new Post {CommunityId=group.Id,Body="queue",State="approved",PlannedAt=now,Delivery="queued"});
         db.Checks.Add(new PlanCheck {CommunityId=group.Id});
         await db.SaveChangesAsync();
+        var limited=JsonSerializer.Serialize(await GroupKnowledge.Profile(db,group,false,default));
+        Check(limited.Contains("topic-test") && limited.Contains("110") && !limited.Contains("private") && !limited.Contains("published-text"));
+        group.WritingJson=JsonSerializer.Serialize(new WritingProfile(UseHistory:true));
+        var expanded=JsonSerializer.Serialize(await GroupKnowledge.Profile(db,group,true,default));
+        Check(expanded.Contains("published-text") && expanded.Contains("queue-private") && !expanded.Contains("draft-private"));
+        Console.WriteLine("PASS: knowledge isolation, protected edits, wall and queue consent");
         Check(await CommunityTrash.Archive(db,group.Id,7,default));
         db.ChangeTracker.Clear();
         Check(!await db.Communities.AnyAsync(c=>c.Id==group.Id) && !await db.Posts.AnyAsync(p=>p.CommunityId==group.Id)
@@ -143,6 +157,19 @@ static class PartnerTests
         Check(!await db.AssistantTurns.IgnoreQueryFilters().AnyAsync() && !await db.Insights.IgnoreQueryFilters().AnyAsync()
             && !await db.VkReports.IgnoreQueryFilters().AnyAsync() && !await db.Checks.IgnoreQueryFilters().AnyAsync()
             && !await db.Posts.IgnoreQueryFilters().AnyAsync(p=>p.CommunityId==group.Id));
+        Check(!await db.Learnings.IgnoreQueryFilters().AnyAsync());
+        db.ChangeTracker.Clear();
+        var empty=new Community {Name="Blank"};
+        db.Add(empty);
+        await db.SaveChangesAsync();
+        analyst=new Analyst();
+        await Insights.Analyze(db,empty.Id,input with {UseGroup=true,UseContext=false},analyst,default);
+        var launch=JsonSerializer.Deserialize<JsonElement>(analyst.Data);
+        Check(launch.GetProperty("current").GetProperty("reportedDays").GetInt32()==0 &&
+            launch.GetProperty("community").GetProperty("name").GetString()=="Blank" &&
+            launch.GetProperty("context").ValueKind==JsonValueKind.Null && !await db.Learnings.AnyAsync());
+        await db.Communities.Where(c=>c.Id==empty.Id).ExecuteDeleteAsync();
+        Console.WriteLine("PASS: launch without reports and no artificial observations");
         Console.WriteLine("PASS: community trash isolation, restore, cancelled queue and expiry cascade");
         db.ChangeTracker.Clear();
         Console.WriteLine("PASS: VK sparse daily counters, Moscow dates, four content types, migration and isolation");

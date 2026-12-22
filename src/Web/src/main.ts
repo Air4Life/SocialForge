@@ -6,6 +6,7 @@ import {IconComponent} from './icons';
 import {ChatPanel, finishChat} from './chat';
 import {ChatError} from './chat-api';
 import {Assistant} from './assistant';
+import {Insights} from './insights';
 import {Analytics} from './analytics';
 import {WritingDialog} from './writing';
 
@@ -44,7 +45,7 @@ type Filter = 'all' | Post['state'];
 type Page = 'assistant'|'analytics'|'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
 
 @Component({
-  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel, WritingDialog, Analytics, Assistant], templateUrl:'./main.html'
+  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel, WritingDialog, Analytics, Assistant, Insights], templateUrl:'./main.html'
 })
 class Workspace {
   auth = signal(false);

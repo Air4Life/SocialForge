@@ -1,4 +1,6 @@
 import {Component,computed,effect,input,output,signal} from '@angular/core';
+import {Markdown} from './markdown';
+import {ContextOptions} from './context-options';
 import {FormsModule} from '@angular/forms';
 import {DatePipe} from '@angular/common';
 import {ChatError,ChatStatus,Model,chatRequest} from './chat-api';
@@ -10,7 +12,7 @@ interface Insight {
 }
 
 @Component({
-  selector:'sf-insights',imports:[FormsModule,DatePipe],templateUrl:'./insights.html',styleUrl:'./insights.css'
+  selector:'sf-insights',imports:[FormsModule,DatePipe,Markdown,ContextOptions],templateUrl:'./insights.html',styleUrl:'./insights.css'
 })
 export class Insights {
   group=input.required<string>();
@@ -26,7 +28,10 @@ export class Insights {
   selected=signal('');
   current=computed(()=>this.history().find(i=>i.id===this.selected())??this.history()[0]);
   models=signal<Model[]>([]);
+  learn=true;
   useContext=true;
+  useGroup=true;
+  includePlan=false;
   profile='';
   model='';
   private controller=new AbortController();
@@ -37,7 +42,7 @@ export class Insights {
       cleanup(()=>this.controller.abort());
       this.history.set([]);this.selected.set('');this.models.set([]);this.open.set(false);
       this.error.set('');this.busy.set(false);this.generating.set(false);
-      this.profile='';this.model='';
+      this.profile='';this.model='';this.useGroup=true;this.includePlan=false;this.learn=true;this.useContext=true;
     });
   }
   private path(){return 'insights/'+this.group()}
@@ -69,12 +74,13 @@ export class Insights {
     });
   }
   analyze(){
-    if(!this.model||!this.available())return;
+    if(!this.model)return;
     void this.run(async signal=>{
       this.generating.set(true);
       const {from:start,to:end}=this.range();
       const row=await chatRequest<Insight>(this.path(),{
-        profile:this.profile,model:this.model,start,end,compare:this.compare(),useContext:this.useContext
+        profile:this.profile,model:this.model,start,end,compare:this.compare(),useContext:this.useContext,
+        useGroup:this.useGroup,includePlan:this.includePlan,learn:this.learn&&this.available()
       },signal);
       this.history.update(items=>[row,...items].slice(0,30));
       this.selected.set(row.id);

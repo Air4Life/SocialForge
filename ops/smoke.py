@@ -107,7 +107,10 @@ call(url + "/analytics?from=2023-01-01&to=2025-01-01", expected=400)
 call(url + "/analytics?from=2025-01-01&to=2025-01-02", expected=404)
 insights = "generators/chatgpt/insights/" + key
 assistant = "generators/chatgpt/assistant/" + key
-assert call(assistant + "/analytics") == {"memory": "", "items": [], "more": False}
+assert call(assistant + "/analytics") == {"memory": "", "items": [], "more": False, "reports": []}
+knowledge = call(assistant + "/knowledge")
+assert knowledge["items"] == [] and knowledge["profile"]["name"] == "Demo" and knowledge["profile"]["wall"] == []
+call(assistant + "/analytics/send", dict(missing, message="test", model="demo", report=other), 400)
 call(assistant + "/memory", {}, 403, client=False)
 assert call(assistant + "/memory", dict(value="Сима", original=""))["memory"] == "Сима"
 call(assistant + "/memory", dict(value="stale", original=""), 400)

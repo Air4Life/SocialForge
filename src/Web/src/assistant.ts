@@ -1,17 +1,27 @@
 import {Component,effect,untracked,input,output,signal} from '@angular/core';
+import {Markdown} from './markdown';
+import {ContextOptions} from './context-options';
 import {FormsModule} from '@angular/forms';
 import {DatePipe} from '@angular/common';
 import {ChatError,ChatStatus,Model,chatRequest} from './chat-api';
 import {writingRequest} from './writing';
 
+interface Report {id:string;findings:string;actions:string[];ideas:string[];forecast:string;done:number}
+interface Learning {id:string;created:string;start:string;end:string;evidence:string;hypothesis:string;edited:boolean;revision:string}
+interface Knowledge {
+  goal:number;items:Learning[];more:boolean;
+  profile:{name:string;description:string;topic:string;audience:string;tone:string;style:string;restrictions:string;
+    subscribers:number|null;wall:unknown[];planned:unknown[];postTextEnabled:boolean};
+}
 interface Turn {
+  report?:Report;
   id:string; created:string; label:string; model:string; instructions:string; payload:string;
   answer:string; invalid:boolean; insightId:string|null;
 }
-interface HistoryPage {memory:string; items:Turn[]; more:boolean}
+interface HistoryPage {memory:string; items:Turn[]; more:boolean;reports:Report[]}
 
 @Component({
-  selector:'sf-assistant',imports:[FormsModule,DatePipe],templateUrl:'./assistant.html',styleUrl:'./assistant.css'
+  selector:'sf-assistant',imports:[FormsModule,DatePipe,Markdown,ContextOptions],templateUrl:'./assistant.html',styleUrl:'./assistant.css'
 })
 export class Assistant {
   group=input.required<string>();
@@ -23,10 +33,16 @@ export class Assistant {
   busy=signal(false);
   error=signal('');
   info=signal('');
+  knowledge=signal<Knowledge|null>(null);
+  editing='';
+  correction='';
+  selected=signal<Turn|null>(null);
   memory='';
   saved='';
   more=false;
   message='';
+  useGroup=true;
+  includePlan=false;
   profile='';
   model='';
   private controller=new AbortController();
@@ -36,11 +52,13 @@ export class Assistant {
       const group=this.group();
       const controller=this.controller=new AbortController();
       cleanup(()=>controller.abort());
-      this.topic='analytics';
+      this.topic='analytics';this.useGroup=true;this.includePlan=false;
+      this.knowledge.set(null);this.editing=this.correction='';this.selected.set(null);
       this.memory=this.saved=this.message=this.profile=this.model='';
       this.turns.set([]);this.models.set([]);this.busy.set(false);this.more=false;
       untracked(()=>this.run(async signal=>{
         await this.history('analytics',false,signal,true);
+        await this.fetchKnowledge(signal);
         const status=await chatRequest<ChatStatus>('status',undefined,signal);
         const active=status.profiles.find(p=>p.active&&p.enabled);
         if(!active||signal.aborted)return;
@@ -70,8 +88,31 @@ export class Assistant {
     if(signal.aborted)return;
     if(initial)this.saved=this.memory=page.memory;
     this.topic=topic;this.more=page.more;
-    this.turns.update(list=>append?[...list,...page.items]:page.items);
+    const items=page.items.reverse().map(t=>({...t,report:page.reports?.find(r=>r.id===t.insightId)}));
+    this.turns.update(list=>append?[...items,...list]:items);
+    if(!append)this.selected.set(null);
   }
+  private async fetchKnowledge(signal:AbortSignal,append=false){
+    const previous=append?this.knowledge()?.items??[]:[];
+    const page=await chatRequest<Knowledge>(this.path()+'knowledge?offset='+previous.length,undefined,signal);
+    if(signal.aborted)return;
+    this.knowledge.set({...page,items:[...previous,...page.items]});
+    this.editing='';
+  }
+  refresh(append=false){void this.run(signal=>this.fetchKnowledge(signal,append))}
+  changeNote(n:Learning,action:'edit'|'delete'){
+    if(action==='delete'&&!confirm('Удалить наблюдение из памяти? Исходный отчёт останется в истории.'))return;
+    void this.run(async signal=>{
+      const text=this.correction.trim();
+      const {revision}=await chatRequest<{revision:string}>(this.path()+'knowledge/'+n.id+'/'+action,
+        {revision:n.revision,text:action==='edit'?text:undefined},signal);
+      if(signal.aborted)return;
+      this.knowledge.update(k=>k&&({...k,items:action==='delete'?k.items.filter(x=>x.id!==n.id):
+        k.items.map(x=>x.id===n.id?{...x,edited:true,hypothesis:text,revision}:x)}));
+      this.editing='';
+    });
+  }
+  done(r:Report,i:number){return !!(r.done&(1<<i))}
   open(topic:string,append=false){
     if(topic!==this.topic&&this.message.trim()&&!confirm('Удалить неотправленное сообщение?'))return;
     void this.run(async signal=>{
@@ -99,16 +140,18 @@ export class Assistant {
     if(note){this.save([this.saved,note].filter(Boolean).join('\n'),true);return}
     if(!this.model)return;
     void this.run(async signal=>{
-      const turn=await chatRequest<Turn>(this.path()+this.topic+'/send',{profile:this.profile,model:this.model,message},signal);
+      const turn=await chatRequest<Turn>(this.path()+this.topic+'/send',{profile:this.profile,model:this.model,message,
+        report:this.selected()?.insightId,useGroup:this.useGroup,includePlan:this.includePlan},signal);
       if(signal.aborted)return;
-      this.turns.update(list=>[turn,...list]);this.message='';
+      this.turns.update(list=>[...list,turn]);this.message='';this.selected.set(null);
+      requestAnimationFrame(()=>document.getElementById('last-answer')?.scrollIntoView({block:'start'}));
     });
   }
   clear(){
-    if(!confirm('Удалить всю историю этой темы? Память группы и отчёты в «Аналитике» останутся.'))return;
+    if(!confirm('Удалить всю историю этой темы? Память группы, наблюдения и отчёты в «Аналитике» останутся.'))return;
     void this.run(async signal=>{
       await chatRequest(this.path()+this.topic+'/clear',{},signal);
-      if(!signal.aborted){this.turns.set([]);this.more=false}
+      if(!signal.aborted){this.turns.set([]);this.selected.set(null);this.more=false}
     });
   }
   readable(value:string){

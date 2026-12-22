@@ -10,13 +10,93 @@
     </div>
     <small>Изменения действуют для новых запросов. В старых запросах и ответах могут остаться прежние сведения.</small>
   </details>
+  @if(knowledge();as k){
+    <details>
+      <summary>Профиль и контекст сообщества</summary>
+      <strong>{{k.profile.name}} · {{k.profile.subscribers??'—'}} подписчиков · цель {{k.goal}}</strong>
+      <p>{{k.profile.description||'Описание ВК не заполнено'}}</p>
+      <dl>
+        <dt>Тематика</dt><dd>{{k.profile.topic||'Не задана'}}</dd>
+        <dt>Аудитория</dt><dd>{{k.profile.audience||'Не задана'}}</dd>
+        <dt>Тон и стиль</dt><dd>{{k.profile.tone||'—'}} · {{k.profile.style||'—'}}</dd>
+        <dt>Ограничения</dt><dd>{{k.profile.restrictions||'—'}}</dd>
+      </dl>
+      <small>Доступно для запроса · стена {{k.profile.wall.length}}, очередь {{k.profile.planned.length}}. Тексты стены {{k.profile.postTextEnabled?'разрешены':'отключены'}} в настройках ИИ сообщества.</small>
+      <small>Оперативная память включает выдержки из 12 последних обменов в теме. В аналитике добавляются до трёх отчётов с отметками о выполнении.</small>
+    </details>
+    <details>
+      <summary>Долгосрочная память · {{k.items.length}}{{k.more?'+':''}}</summary>
+      <small>Во все темы попадают 8 последних наблюдений. Метрики рассчитаны по завершённым дням. Гипотезы требуют проверки. Исправленные вручную записи не обновляются автоматически.</small>
+      <button class="text" [disabled]="busy()" (click)="refresh()">Обновить наблюдения</button>
+      @for(n of k.items;track n.id){
+        <article>
+          <strong>{{n.start|date:'dd.MM.yyyy':'UTC'}} — {{n.end|date:'dd.MM.yyyy':'UTC'}}</strong>
+          <small>Отчёт от {{n.created|date:'dd.MM.yyyy HH:mm'}} · {{n.evidence}}</small>
+          @if(editing===n.id){
+            <textarea aria-label="Текст наблюдения" [(ngModel)]="correction" maxlength="400" [disabled]="busy()"></textarea>
+            <div class="actions">
+              <button class="primary" [disabled]="busy()||!correction.trim()" (click)="changeNote(n,'edit')">Сохранить заметку</button>
+              <button class="secondary" [disabled]="busy()" (click)="editing=''">Отменить</button>
+            </div>
+          } @else {
+            @if(n.hypothesis){<p><b>{{n.edited?'Заметка владельца':'Гипотеза ИИ · низкая уверенность'}}</b><br>{{n.hypothesis}}</p>}
+            <div class="actions">
+              <button class="text" [disabled]="busy()" (click)="editing=n.id;correction=n.hypothesis">Изменить заметку</button>
+              <button class="trash-link" [disabled]="busy()" (click)="changeNote(n,'delete')">Удалить наблюдение</button>
+            </div>
+          }
+        </article>
+      } @empty {<small>Наблюдения появятся после анализа охвата или просмотров за завершённые дни.</small>}
+      @if(k.more){<button class="secondary" [disabled]="busy()" (click)="refresh(true)">Ещё наблюдения</button>}
+    </details>
+  }
   <div class="actions">
     @for(t of topics;track t[0]){
       <button [class]="topic===t[0]?'primary':'secondary'" [attr.aria-pressed]="topic===t[0]" [disabled]="busy()" (click)="open(t[0])">{{t[1]}}</button>
     }
   </div>
-  <textarea aria-label="Сообщение ассистенту" rows="3" maxlength="2500" [(ngModel)]="message" [disabled]="busy()"
-    placeholder="Задайте вопрос или напишите «Запомни, нашу кошку зовут Сима»"></textarea>
+</section>
+<section class="panel inset">
+  <div class="line"><h2>История диалога</h2>
+    @if(turns().length){<button class="text" (click)="clear()" [disabled]="busy()">Очистить диалог</button>}
+  </div>
+  @if(more){<button class="secondary" [disabled]="busy()" (click)="open(topic,true)">Показать более ранние</button>}
+  @for(t of turns();track t.id){
+    <article [attr.id]="$last?'last-answer':null">
+      <small>{{t.created|date:'dd.MM.yyyy HH:mm'}} · {{t.model}}</small>
+      <strong class="question">{{t.label}}</strong>
+      @if(t.invalid){<small>Неполный отчёт, исключён из контекста</small>}
+      @if(t.report;as r){
+        <div class="report">
+          <h3>Выводы</h3><sf-markdown [text]="r.findings"/>
+          <p class="forecast">{{r.forecast}}</p>
+          <h3>Рекомендации</h3>
+          @for(action of r.actions;track $index){
+            <div [class.completed]="done(r,$index)">{{done(r,$index)?'✓':'○'}} {{action}}</div>
+          }
+          <h3>Идеи для публикаций</h3>
+          <ul>@for(idea of r.ideas;track $index){<li>{{idea}}</li>}</ul>
+          <button class="secondary" [disabled]="busy()" (click)="selected.set(t);messageBox.focus()">Обсудить отчёт</button>
+        </div>
+      } @else {
+        <sf-markdown [text]="t.answer"/>
+      }
+      <details>
+        <summary>Что отправили в OpenAI</summary>
+        <h3>Инструкции</h3><pre>{{t.instructions}}</pre>
+        <h3>Входные данные</h3><pre>{{readable(t.payload)}}</pre>
+        <h3>Исходный ответ</h3><pre>{{t.answer}}</pre>
+      </details>
+    </article>
+  } @empty { @if(!busy()){<small>В этой теме ещё нет сообщений.</small>} }
+</section>
+<section class="panel inset">
+  @if(selected();as t){
+    <div class="line"><strong>{{t.label}}</strong><button class="text" (click)="selected.set(null)">Убрать отчёт</button></div>
+  }
+  @if(!note()){<sf-context [(group)]="useGroup" [(plan)]="includePlan" [busy]="busy()"/>}
+  <textarea #messageBox aria-label="Сообщение ассистенту" rows="3" maxlength="2500" [(ngModel)]="message" [disabled]="busy()"
+    placeholder="Задайте вопрос или напишите «Запомни, наша цель — 10 000 подписчиков»"></textarea>
   <div class="actions">
     @if(models().length){
       <select aria-label="Модель диалога" [(ngModel)]="model" [disabled]="busy()">
@@ -28,26 +108,7 @@
   @if(memory!==saved){<small>Сохраните или отмените изменения памяти перед отправкой.</small>}
   @if(!model&&!busy()){<small>Для диалога подключите ChatGPT в настройках.</small>}
   @if(note()){<small>Запись в память выполняется локально без обращения к модели.</small>}
-  @else {<small>В OpenAI уйдут сообщение, цель, память и выдержки из этой темы{{topic==='analytics'?', включая прошлые отчёты':''}}. Запрос расходует лимит ChatGPT. История хранится в SocialForge.</small>}
+  @else {<small>В OpenAI уйдут сообщение, цель, память, наблюдения и выдержки из этой темы{{topic==='analytics'?', включая прошлые отчёты':''}}. Запрос расходует лимит ChatGPT. История хранится в SocialForge.</small>}
   @if(error()){<p role="alert">{{error()}}</p>}
   @if(info()||busy()){<small role="status">{{busy()?'Загрузка…':info()}}</small>}
-</section>
-<section class="panel inset">
-  <div class="line"><h2>История диалога</h2>
-    @if(turns().length){<button class="text" (click)="clear()" [disabled]="busy()">Очистить диалог</button>}
-  </div>
-  @for(t of turns();track t.id){
-    <article>
-      <small>{{t.created|date:'dd.MM.yyyy HH:mm'}} · {{t.model}}</small>
-      <strong>{{t.label}}</strong>
-      @if(t.invalid){<small>Неполный отчёт, исключён из контекста</small>}
-      <pre>{{t.insightId?readable(t.answer):t.answer}}</pre>
-      <details>
-        <summary>Что отправили в OpenAI</summary>
-        <h3>Инструкции</h3><pre>{{t.instructions}}</pre>
-        <h3>Входные данные</h3><pre>{{readable(t.payload)}}</pre>
-      </details>
-    </article>
-  } @empty { @if(!busy()){<small>В этой теме ещё нет сообщений.</small>} }
-  @if(more){<button class="secondary" [disabled]="busy()" (click)="open(topic,true)">Показать более ранние</button>}
 </section>

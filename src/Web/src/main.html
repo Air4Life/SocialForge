@@ -535,6 +535,7 @@
               <sf-analytics [group]="p.community.id" [today]="moscowToday()" [updated]="vk.updated"
                 [issue]="p.community.vkError||vk.statsError" [busy]="busy()" (sync)="vkAction('sync')" (expired)="chatExpired()"/>
             } @else {
+              <sf-insights [group]="p.community.id" [range]="{from:moscowToday(),to:moscowToday(),title:'сегодня'}" [available]="false" [compare]="false" (expired)="chatExpired()"/>
               <section class="panel empty"><h2>Подключите сообщество ВК</h2>
                 <p>После синхронизации здесь появятся дневные отчёты и сравнение форматов.</p>
                 <button class="primary" (click)="connectPage()">Подключить ВК</button>
