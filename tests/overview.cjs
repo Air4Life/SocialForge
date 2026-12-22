@@ -357,7 +357,7 @@ async function verify(browser) {
   await assistant.getByText('Обсудить отчёт').click();
   await assistantMessage.fill('Что дальше?');
   await assistant.getByText('Отправить',{exact:true}).click();
-  await assistant.getByText('Совет для группы').waitFor();
+  await assistant.getByRole('heading',{name:'Совет для группы',exact:true}).waitFor();
   assert.equal(await assistant.locator('table strong').textContent(),'7');
   assert.equal(await assistant.locator('sf-markdown img').count(),0);
   await assistant.getByText('Что отправили в OpenAI').last().click();
