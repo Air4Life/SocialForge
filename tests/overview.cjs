@@ -68,6 +68,16 @@ async function verify(browser) {
       }
       return route.fulfill({json:writing});
     }
+    if(path==='/api/communities/group/analytics'){
+      const from=url.searchParams.get('from'),to=url.searchParams.get('to');
+      const count=(Date.parse(to)-Date.parse(from))/86400000+1;
+      const rows=Array.from({length:count*2},(_,i)=>({
+        date:new Date(Date.parse(to)-i*86400000).toISOString(),views:i<count?12:10,
+        reach:7,visitors:4,subscribers:111,subscribed:1,unsubscribed:null,
+        content:{posts:{views:{all:12},reach:{all:10},likes:2,comments:1,shares:0,hides:0},clips:{likes:0}}
+      }));
+      return route.fulfill({json:rows});
+    }
     if (path === '/api/communities') return route.fulfill({json: [community]});
     if (path === '/api/communities/group') return route.fulfill({json: plan});
     if (path === '/api/vk/status') return route.fulfill({json: {connected: true, kind: 'oauth', appId:'789', userId:321, scope:'groups'}});
@@ -264,6 +274,29 @@ async function verify(browser) {
   await page.getByText('Как получить отчёты').click();
   const message=await page.getByLabel('Текст обращения в поддержку ВК').inputValue();
   assert(message.includes('№789') && message.includes('№12345') && message.includes('1051') && !message.includes('321'));
+  await page.locator('nav').getByText('Аналитика',{exact:true}).click();
+  const analytics=page.locator('sf-analytics');
+  const cards=analytics.locator('.metrics');
+  await cards.getByText('84',{exact:true}).waitFor();
+  await cards.getByText('+14',{exact:true}).waitFor();
+  await cards.getByText('7',{exact:true}).waitFor();
+  await analytics.getByRole('button',{name:'Вовлечённость'}).click();
+  await cards.getByText('30%',{exact:true}).waitFor();
+  await analytics.getByRole('button',{name:'Клипы'}).click();
+  await analytics.getByText(/По этому показателю нет данных/).waitFor();
+  await analytics.getByRole('button',{name:'Посты'}).click();
+  await analytics.getByLabel('Период аналитики').selectOption({label:'Свой период'});
+  await analytics.locator('[name=from]').fill(vkDate(3));
+  await analytics.locator('[name=to]').fill(vkDate(2));
+  await analytics.getByRole('button',{name:'Применить'}).click();
+  await cards.getByText('4',{exact:true}).waitFor();
+  await analytics.getByRole('checkbox').uncheck();
+  await analytics.locator('.prior').first().waitFor({state:'detached'});
+  for(const width of [1200,390,320]){
+    await page.setViewportSize({width,height:800});
+    assert(await analytics.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth),width);
+  }
+  console.log('PASS: analytics comparison, averages, daily ER, missing data, custom dates and narrow screens');
   assert.deepEqual(errors, []);
   console.log('PASS: overview metrics, selected date, sync, mobile layout, deletion guards, cancel and confirm');
 }

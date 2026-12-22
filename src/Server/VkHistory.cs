@@ -100,6 +100,18 @@ public static class VkHistory
         }
     }
 
+    // Include the preceding interval of equal length. Keep one official report per Moscow day.
+    public static async Task<VkDay[]> Analytics(Store db,Guid id,long vkId,DateOnly from,DateOnly to,CancellationToken ct)
+    {
+        var start=from.AddDays(from.DayNumber-to.DayNumber-1);
+        var rows=await db.VkReports.AsNoTracking()
+            .Where(x=>x.CommunityId==id && x.VkId==vkId && x.Day>=start && x.Day<=to && x.Source!="manual")
+            .OrderBy(x=>x.Day).ThenByDescending(x=>x.Source=="partner").ToListAsync(ct);
+        return rows.DistinctBy(x=>x.Day).Select(x=>x.Summary() with {
+            Content=x.Content==null ? null : JsonSerializer.Deserialize<Dictionary<string,VkContent>>(x.Content)
+        }).ToArray();
+    }
+
     public static async Task<VkDay[]> Read(Store db, Guid id, long vkId, CancellationToken ct, bool manual=false)
     {
         var start=Today.AddDays(manual ? -6 : 1-Window);

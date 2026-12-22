@@ -149,6 +149,14 @@ api.MapPost("/communities", async (CreateCommunity input, Store db, Cancellation
 
 var groups = api.MapGroup("/communities/{id:guid}");
 groups.MapWriting();
+groups.MapGet("/analytics", async (Guid id, DateOnly from, DateOnly to, Store db, CancellationToken ct) =>
+{
+    if (from.Year<2000 || to<from || to>VkHistory.Today || to.DayNumber-from.DayNumber>=366)
+        return Results.BadRequest();
+    var group=await db.Communities.AsNoTracking().SingleOrDefaultAsync(c=>c.Id==id,ct);
+    if (group?.VkId is not long vkId || group.Vk?.Group.Id!=vkId) return Results.NotFound();
+    return Results.Ok(await VkHistory.Analytics(db,id,vkId,from,to,ct));
+});
 groups.MapGet("", async (Guid id, Store db, CancellationToken ct) =>
 {
     var community = await db.Communities.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);

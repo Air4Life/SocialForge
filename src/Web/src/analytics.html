@@ -1,0 +1,98 @@
+<section class="panel inset">
+  <div class="line">
+    <div class="actions">
+      <select aria-label="Период аналитики" [ngModel]="preset()" (ngModelChange)="setPeriod($event)">
+        @for(name of presets;track name){<option [ngValue]="$index">{{name}}</option>}
+      </select>
+      <label class="compare"><input type="checkbox" [ngModel]="compare()" (ngModelChange)="compare.set($event)">Сравнить с предыдущим периодом</label>
+    </div>
+    <button class="secondary" [disabled]="busy()" (click)="sync.emit()"><sf-icon name="refresh"/>{{busy()?'Обновляем…':'Обновить ВК'}}</button>
+  </div>
+  @if(preset()===7){
+    <form class="actions" (ngSubmit)="valid() && custom.set({from:from,to:to})">
+      <label>С<input type="date" name="from" min="2000-01-01" [max]="today()" [(ngModel)]="from" required></label>
+      <label>По<input type="date" name="to" [min]="from" [max]="today()" [(ngModel)]="to" required></label>
+      <button class="primary" [disabled]="!valid()">Применить</button>
+      @if(!valid()){<small>Выберите до 366 дней включительно, без будущих дат.</small>}
+    </form>
+  }
+  <div class="actions legend">
+    <span>{{range().title}}</span>
+    @if(compare()){<span>{{range().before}}</span>}
+    <small>МСК{{range().to===today()?' · сегодня данные неполные':''}}</small>
+  </div>
+  @if(issue()){<small role="status">Показана сохранённая история. {{issue()}}</small>}
+</section>
+<div class="tabs actions">
+  @for(name of tabs;track name){
+    <button class="chip" [class.active]="tab()===$index" [attr.aria-pressed]="tab()===$index" (click)="selectTab($index)">{{name}}</button>
+  }
+</div>
+@if(loading()){<p role="status">Загружаем отчёты…</p>}
+@else if(error()){
+  <div class="panel empty"><p role="alert">Не удалось загрузить историю.</p>
+    <button class="secondary" (click)="retry.set(retry()+1)">Повторить</button></div>
+} @else if(!data().length){
+  <div class="panel empty"><h2>За этот период пока нет отчётов ВК</h2>
+    <p>Выберите другой период или обновите данные ВК. Первая синхронизация запрашивает последние 90 дней.</p></div>
+} @else {
+  @if(tab()>=2){
+    <section class="panel inset">
+      <h2>Сравнение форматов</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Формат</th>@for(key of tableKeys;track key){<th>{{labels[key]}}</th>}</tr></thead>
+          <tbody>
+            @for(row of table();track row.id){
+              <tr [class.selected]="row.id===kind()">
+                <th scope="row"><button class="text" [attr.aria-pressed]="row.id===kind()" (click)="kind.set(row.id)">{{row.name}}</button></th>
+                @for(c of row.cells;track c.key){
+                  <td>{{c.now.text}}{{!c.now.complete&&c.now.n?'*':''}}</td>
+                }
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <small>Выберите формат для детализации. * Данные есть за часть дней. ER — среднее дневное отношение суммы лайков, комментариев и репостов к охвату, в процентах. Дни без охвата или с неполными счётчиками исключены.</small>
+    </section>
+  }
+  <div class="metrics">
+    @for(c of cards();track c.key){
+      <button [attr.aria-pressed]="c.key===metric()" (click)="metric.set(c.key)">
+        <span>{{labels[c.key]}}</span><strong>{{c.now.text}}</strong>
+        @if(c.key==='subscribers'){<small>На последнюю дату</small>}
+        @else{<small>Дней с данными · {{c.now.n}} из {{range().length}}</small>}
+        @if(compare()){
+          <small>Ранее {{c.before.text}}{{!c.before.complete&&c.before.n?'*':''}} <b>{{c.diff}}</b></small>
+        }
+      </button>
+    }
+  </div>
+  <section class="panel inset">
+    <div class="line">
+      <h2>{{labels[metric()]}} · по дням</h2>
+      @if(tab()>=2){@for(f of formats;track f.id){@if(f.id===kind()){<span class="badge">{{f.name}}</span>}}}
+    </div>
+    @if(chart();as plot){
+      @if(plot.any){
+        <small aria-live="polite">{{plot.points[focus()??plot.points.length-1].title}}</small>
+        <div class="graph">
+          <div class="axis"><small>{{format(plot.max)}}</small>@if(plot.max){<small>0</small>}</div>
+          <div class="scroll">
+            <div class="bars" [style.min-width.px]="range().length*10">
+              @for(p of plot.points;track $index){
+                <button [title]="p.title" [attr.aria-label]="p.title" (focus)="focus.set($index)" (mouseenter)="focus.set($index)" (click)="focus.set($index)">
+                  @if(p.a!=null){<i [style.height.%]="p.a*100/(plot.max||1)"></i>}
+                  @if(p.b!=null){<i class="prior" [style.height.%]="p.b*100/(plot.max||1)"></i>}
+                </button>
+              }
+            </div>
+          </div>
+        </div>
+        <div class="line"><small>{{range().title}} · {{range().length}} дн.</small><small>Выберите столбец для просмотра даты</small></div>
+      } @else {<p class="muted">По этому показателю нет данных. Выберите другую карточку.</p>}
+    }
+    <small>Охват и посетители показаны в среднем за день. Просмотры и действия суммируются за дни с данными. Прочерк означает отсутствие значения. Изменение показано при полных данных обоих периодов.</small>
+  </section>
+}

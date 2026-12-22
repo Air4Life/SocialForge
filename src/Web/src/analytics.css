@@ -1,0 +1,36 @@
+:host{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.inset{grid-template-columns:minmax(0,1fr)}
+select{width:auto;font-size:15px;font-weight:600}
+.compare{display:flex;align-items:center;gap:8px;cursor:pointer}
+.compare input{width:17px;height:17px;accent-color:var(--accent);flex-shrink:0}
+form{align-items:flex-end}
+.legend span:nth-child(2):before,.bars .prior{background:#9e90d8}
+.tabs{gap:7px}
+.tabs .active{color:var(--accent);border-color:var(--accent);background:var(--soft)}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr));gap:10px}
+.metrics button{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;background:var(--paper);border:1px solid var(--edge);text-align:left;padding:15px;border-radius:14px;gap:5px;overflow-wrap:anywhere}
+.metrics button[aria-pressed=true]{border-color:var(--accent);background:var(--soft)}
+.metrics button:hover{border-color:var(--accent)}
+.metrics strong{font-size:clamp(20px,2vw,28px);font-variant-numeric:tabular-nums}
+.metrics b{color:var(--accent);margin-left:5px}
+small{font-size:13px;overflow-wrap:anywhere}
+.scroll{overflow:auto;min-width:0}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;border-bottom:1px solid var(--edge);padding:11px 12px;white-space:nowrap}
+th:first-child{text-align:left;position:sticky;left:0;background:var(--paper)}
+.selected,.selected th{background:var(--soft)}
+thead{color:var(--sub);font-size:13px}
+.graph{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px}
+.axis{height:184px;display:flex;flex-direction:column;justify-content:space-between}
+.bars{display:flex;height:184px;background:repeating-linear-gradient(0deg,var(--edge) 0 1px,transparent 1px 46px)}
+.bars button{flex:1;align-items:flex-end;justify-content:center;flex-direction:row;gap:1px;border-radius:3px}
+.bars i{display:block;width:40%;max-width:34px;background:#00a47c;border-radius:4px 4px 0 0;min-height:2px}
+.bars button:focus-visible{outline-offset:-2px}
+@media(max-width:630px){
+  :host{gap:12px}
+  .metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .metrics button{padding:10px}
+  .tabs .chip{flex:1 1 43%;padding:8px 4px}
+  .legend{display:grid;gap:6px}
+  .inset{padding:14px}
+}

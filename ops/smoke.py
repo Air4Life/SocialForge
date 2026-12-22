@@ -102,6 +102,9 @@ key = call("communities", entry, 201)["id"]
 call("communities", entry, 409)
 other = call("communities", dict(entry, vkId=None), 201)["id"]
 url = "communities/" + key
+call(url + "/analytics?from=2025-01-02&to=2025-01-01", expected=400)
+call(url + "/analytics?from=2023-01-01&to=2025-01-01", expected=400)
+call(url + "/analytics?from=2025-01-01&to=2025-01-02", expected=404)
 writing = url + "/writing"
 initial = call(writing)
 assert not initial["settings"]["useHistory"] and initial["excerpts"] == []

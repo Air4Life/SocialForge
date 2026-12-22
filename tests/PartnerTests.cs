@@ -60,6 +60,12 @@ static class PartnerTests
         Check(record.Content!=null && !record.Content.Contains("never-save") &&
             JsonSerializer.Deserialize<Dictionary<string,VkContent>>(record.Content)!["posts"].Likes==2);
         Check((await VkHistory.Read(db,legacy.Id,12345,default)).Length==0);
+        var day=new DateOnly(2026,12,20);
+        var comparison=await VkHistory.Analytics(db,legacy.Id,67890,day,day,default);
+        Check(comparison.Length==2 && comparison[0].Reach==7 && comparison[0].Content!["posts"].Likes==2 &&
+            comparison[1].Views==4 && comparison[1].Unsubscribed==null);
+        Check((await VkHistory.Analytics(db,legacy.Id,12345,day,day,default)).Length==0);
+        Console.WriteLine("PASS: analytics comparison boundaries, isolation, content and source priority");
         await db.Communities.Where(c=>c.Id==legacy.Id).ExecuteDeleteAsync();
         db.ChangeTracker.Clear();
         Console.WriteLine("PASS: VK sparse daily counters, Moscow dates, four content types, migration and isolation");
