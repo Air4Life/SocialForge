@@ -31,6 +31,7 @@ async function verify(browser) {
   const generated = [];
   const insights=[];
   const tasks=[];
+  const rivals=[];
   let removed=false,purged=false;
   let writing = {settings:{revision:'v0',topic:'',audience:'',tone:'',style:'',restrictions:'',examples:'',
     defaultModel:'',useHistory:false},excerpts:[]};
@@ -42,6 +43,7 @@ async function verify(browser) {
     const path = url.pathname;
     if (path.startsWith('/api/generators/chatgpt/')) {
       const name = path.split('/').at(-1);
+      if(path.endsWith('/research/group')&&req.method()==='GET')return route.fulfill({json:[]});
       if(name==='knowledge')return route.fulfill({json:{goal:10000,profile:{name:'Demo',wall:[],planned:[]},items:[
         {id:'note',revision:'rev',start:vkDate(3),end:vkDate(2),created:now,evidence:'Цифры за два дня',hypothesis:'Тестовая гипотеза'}
       ],more:false}});
@@ -56,6 +58,19 @@ async function verify(browser) {
       if(headers['x-socialforge']!=='1'||headers.origin!=='http://127.0.0.1:8787')
         errors.push('Missing session headers '+name);
       const payload=req.postDataJSON();
+      if(path.includes('/research/group/')){
+        if(name==='save'){
+          assert.equal(payload.posts.length,1);
+          assert.equal(payload.posts[0].body,'Изменённый пост');
+          plan.posts.push({...payload.posts[0],id:'generated',state:'draft',delivery:'none',wallId:null});
+          return route.fulfill({json:{saved:1}});
+        }
+        assert.equal(payload.includeRivals,true);
+        const r={id:'batch',kind:name,created:now,model:'two',brief:payload.brief,start:payload.start,niches:[],posts:[]};
+        if(name==='niches')r.niches=[{topic:'Идея ниши',audience:'Аудитория',evidence:'Гипотеза',test:'Тест'}];
+        else r.posts=[{topic:'Первый день',body:'Результат'},{topic:'Второй день',body:'Другой текст'}];
+        return route.fulfill({json:r});
+      }
       if(name==='memory')return route.fulfill({json:{memory:payload.value}});
       if(name==='edit')return route.fulfill({json:{revision:'rev2'}});
       if(name==='send'&&(payload.report!=='saved'||!payload.useGroup||payload.includePlan))errors.push('Wrong report or privacy flags');
@@ -83,6 +98,14 @@ async function verify(browser) {
         }});
         return route.fulfill({json:{text:'Подготовленный текст'}});
       }
+    }
+    if(path==='/api/vk/group/rivals/search')return route.fulfill({json:[{id:777,name:'Конкурент'}]});
+    if(path==='/api/vk/group/rivals'){
+      if(req.method()==='GET')return route.fulfill({json:rivals});
+      const payload=req.postDataJSON();
+      if(payload.action==='add')rivals.push({vkId:777,name:'Конкурент',updated:now,members:15,previousMembers:null,hours:0,posts:[]});
+      if(payload.action==='schedule')rivals[0].hours=payload.hours;
+      return route.fulfill({json:{ok:true}});
     }
     if(path==='/api/communities/group/growth'){
       if(req.method()==='GET')return route.fulfill({json:tasks});
@@ -399,6 +422,28 @@ async function verify(browser) {
   await growth.getByText('Ожидает автоматической проверки').waitFor();
   assert.equal(tasks.length,1);
   console.log('PASS: assistant idea, growth task, manual draft approval boundary and tracking');
+  const research=page.locator('sf-research');
+  await research.getByText('Конкуренты',{exact:true}).click();
+  await research.getByLabel('Поиск по теме').fill('Тест');
+  await research.getByText('Найти в ВК').click();
+  await research.getByText('Наблюдать',{exact:true}).click();
+  await research.getByText('Раз в 6 ч').click();
+  await research.getByText('Поиск ниш',{exact:true}).click();
+  assert.equal(rivals[0].hours,6);
+  await research.getByLabel('Тема, аудитория и пожелания').fill('Проверка');
+  await research.getByLabel(/Передать данные конкурентов/).check();
+  await research.getByText('Предложить ниши').click();
+  await research.getByText('Составить план по нише').click();
+  assert((await research.getByLabel('Тема, аудитория и пожелания').inputValue()).includes('Идея ниши'));
+  await research.getByLabel('Дней',{exact:true}).selectOption({label:'2'});
+  await research.getByText('Сформировать план').click();
+  await research.getByLabel('Текст поста').first().fill('Изменённый пост');
+  await research.getByLabel('Второй день').uncheck();
+  assert(await research.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  page.once('dialog',d=>d.accept());
+  await research.getByText('Сохранить выбранные черновики').click();
+  await page.getByText('Изменённый пост',{exact:true}).waitFor();
+  console.log('PASS: competitor tracking, niche selection, mobile calendar and draft approval');
   await page.setViewportSize({width:1200,height:840});
   await page.locator('nav').getByText('Сообщества',{exact:true}).click();
   const archive=async()=>{

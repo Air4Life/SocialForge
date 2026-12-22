@@ -1,0 +1,10 @@
+:host,.inset,article{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;overflow-wrap:anywhere}
+.pair,.dates{display:grid;align-items:end;gap:12px;grid-template-columns:minmax(0,1fr) auto}
+.dates{grid-template-columns:repeat(3,minmax(0,1fr))}
+label{min-width:0}
+.check{display:flex;align-items:flex-start;gap:9px}
+.check input{width:17px;height:17px;flex-shrink:0;accent-color:var(--accent)}
+article{border-top:1px solid var(--edge);padding:16px 0;gap:9px}
+summary{cursor:pointer;font-weight:600;color:var(--accent)}
+details button{margin:9px 0;display:block;text-align:left}
+@media(max-width:620px){.pair,.dates{grid-template-columns:minmax(0,1fr)}}

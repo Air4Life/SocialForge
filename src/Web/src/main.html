@@ -543,8 +543,10 @@
             }
           }
           @if(page()==='growth'){
+            <sf-research [group]="p.community.id" (saved)="savedPlan()" (expired)="chatExpired()">
             <sf-growth [group]="p.community.id" [today]="moscowToday()" [source]="source" [focus]="focusTask" [posts]="p.posts"
               (draft)="prepare($event)" (analytics)="go('analytics')" (plan)="showPlan('all')" (expired)="chatExpired()"/>
+            </sf-research>
           }
           @if(page()==='editor'){
             @if(origin;as t){

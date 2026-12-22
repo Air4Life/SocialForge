@@ -13,6 +13,7 @@ public sealed class AssistantTurn
     public required string Payload {get;set;}
     public required string Answer {get;set;}
     public Guid? InsightId {get;set;}
+    public DateTime? ImportedAt {get;set;}
     public bool Invalid {get;set;}
 }
 
@@ -28,6 +29,7 @@ public static class Assistant
           "Created" timestamptz NOT NULL, "Topic" text NOT NULL, "Model" text NOT NULL, "Label" text NOT NULL,
           "Instructions" text NOT NULL, "Payload" text NOT NULL, "Answer" text NOT NULL, "InsightId" uuid,
           "Invalid" boolean NOT NULL);
+        ALTER TABLE "AssistantTurns" ADD COLUMN IF NOT EXISTS "ImportedAt" timestamptz;
         CREATE INDEX IF NOT EXISTS "AssistantHistory" ON "AssistantTurns" ("CommunityId","Topic","Created");
         """);
 

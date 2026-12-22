@@ -191,7 +191,32 @@ static class PartnerTests
         Check(launch.GetProperty("current").GetProperty("reportedDays").GetInt32()==0 &&
             launch.GetProperty("community").GetProperty("name").GetString()=="Blank" &&
             launch.GetProperty("context").ValueKind==JsonValueKind.Null && !await db.Learnings.AnyAsync());
+        db.Rivals.Add(new Rival {CommunityId=empty.Id,VkId=777,Name="rival-demo",Updated=now,
+            Snapshot=JsonSerializer.Serialize(new[]{new WallEntry(99,"sample-post",now,3,1,0,0)})});
+        await db.SaveChangesAsync();
+        var research=new ResearchInput(Guid.NewGuid(),"demo","test",false,false,2,VkHistory.Today.AddDays(1));
+        analyst.Answer="""{"niches":[{"topic":"topic","audience":"readers","evidence":"sample","test":"weekly"}]}""";
+        var niche=await Research.Generate(db,empty.Id,"niches",research,analyst,default);
+        Check(niche.Niches.Single().Topic=="topic"&&!analyst.Data.Contains("sample-post"));
+        analyst.Answer="""{"posts":[{"topic":"one","body":"first"},{"topic":"two","body":"second"}]}""";
+        var plan=await Research.Generate(db,empty.Id,"calendar",research with {IncludeRivals=true},analyst,default);
+        Check(plan.Posts.Length==2 && analyst.Data.Contains("sample-post") && !await db.Posts.AnyAsync(p=>p.CommunityId==empty.Id));
+        var date1=DateTimeOffset.UtcNow.AddDays(2);
+        var batch=new DraftBatch(plan.Id,[new("first",date1),new("second",date1.AddDays(1))]);
+        async Task Denied(Guid owner,DraftBatch bad)
+        {
+            try{await Research.Import(db,owner,bad,default);Check(false);}catch(GeneratorError){}
+        }
+        await Denied(Guid.NewGuid(),batch);
+        await Denied(empty.Id,batch with {Posts=[new("first",date1),new("second",date1)]});
+        Check(await Research.Import(db,empty.Id,batch,default)==2);
+        await Denied(empty.Id,batch with {Posts=[new("again",date1.AddDays(4))]});
+        var clash=await Research.Generate(db,empty.Id,"calendar",research,analyst,default);
+        await Denied(empty.Id,new DraftBatch(clash.Id,[new("new body",date1)]));
+        Check(await db.Posts.CountAsync(p=>p.CommunityId==empty.Id && p.State=="draft" && p.Delivery=="none")==2);
         await db.Communities.Where(c=>c.Id==empty.Id).ExecuteDeleteAsync();
+        Check(!await db.Rivals.IgnoreQueryFilters().AnyAsync());
+        Console.WriteLine("PASS: niche suggestions, competitor consent, isolated atomic plan import, collisions and replay");
         Console.WriteLine("PASS: launch without reports and no artificial observations");
         Console.WriteLine("PASS: community trash isolation, restore, cancelled queue and expiry cascade");
         db.ChangeTracker.Clear();

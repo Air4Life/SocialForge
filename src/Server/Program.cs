@@ -99,6 +99,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await Assistant.Upgrade(store);
     await GroupKnowledge.Upgrade(store);
     await Growth.Upgrade(store);
+    await Rivals.Upgrade(store);
 }
 
 app.Use(async (http, next) =>

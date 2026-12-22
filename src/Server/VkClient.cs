@@ -110,6 +110,7 @@ public sealed class VkClient(HttpClient http)
             {
                 5 or 27 or 28 => "Проверьте токен или повторите подключение.",
                 6 or 9 or 29 => "Лимит запросов. Повторите позже.",
+                1051 when method=="groups.search" => "Поиск недоступен. Добавьте конкурента по числовому ID.",
                 1051 when method=="groups.get" => "Список групп недоступен для этого типа профиля. Добавьте группу по числовому ID.",
                 1051 when method==StatsMethod => "Отчёты по дням недоступны для этого типа профиля.",
                 7 or 15 when method==StatsMethod => "ВК ограничил доступ к отчётам. Проверьте права приложения на статистику и доступ пользователя к статистике группы.",
@@ -158,14 +159,23 @@ public sealed class VkClient(HttpClient http)
         return result;
     }
 
-    public async Task<VkGroup> Profile(VkAccess access,long id,CancellationToken ct)
+    public async Task<VkGroup[]> Search(VkAccess access,string query,CancellationToken ct)
+    {
+        var response=await Call(access,"groups.search",new(){["q"]=query,["count"]="20"},ct);
+        return response.Field("items").Items().Where(x=>x.Num("is_closed")==0 && x.Str("deactivated")==null &&
+            x.Num("id")>0 && !string.IsNullOrWhiteSpace(x.Str("name"))).Take(10).Select(Parse).ToArray();
+    }
+
+    public async Task<VkGroup> Profile(VkAccess access,long id,CancellationToken ct,bool publicOnly=false)
     {
         var response = await Call(access,"groups.getById",new()
         {
             ["group_ids"]=id.ToString(), ["fields"]="description,members_count,photo_100"
         },ct);
         var items = response.ValueKind == JsonValueKind.Array ? response : response.Field("groups");
-        return Parse(items.Items().FirstOrDefault(x => x.Num("id")==id));
+        var item=items.Items().FirstOrDefault(x => x.Num("id")==id);
+        if(publicOnly && item.Num("is_closed")!=0)throw new VkFailure("Для наблюдения нужна открытая группа ВК.");
+        return Parse(item);
     }
 
     public async Task VerifyGroupKey(VkAccess key, long id, CancellationToken ct)

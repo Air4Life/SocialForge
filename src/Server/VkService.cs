@@ -228,6 +228,7 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
             db.VkGrants.RemoveRange(await db.VkGrants.ToListAsync(ct));
             groups=await db.Communities.Where(c=>c.VkBinding!=null).ToListAsync(ct);
         }
+        await Rivals.Pause(db,id,ct);
         await Unschedule(id,ct);
         foreach (var c in groups)
         {
@@ -332,6 +333,7 @@ public sealed class VkService(Store db, VkAuth auth, VkClient client)
         var next=await db.Communities.Where(c=>c.VkMode!="manual" && c.NextSync<=now)
             .OrderBy(c=>c.NextSync).Select(c=>(Guid?)c.Id).FirstOrDefaultAsync(ct);
         if (next.HasValue) await Sync(next.Value,ct);
+        else await Rivals.Tick(db,auth,client,ct);
     }
 }
 

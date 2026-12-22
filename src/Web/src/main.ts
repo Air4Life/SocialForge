@@ -1,3 +1,4 @@
+import {Research} from './research';
 import {Component, computed, signal} from '@angular/core';
 import {bootstrapApplication} from '@angular/platform-browser';
 import {FormsModule} from '@angular/forms';
@@ -46,7 +47,7 @@ type Filter = 'all' | Post['state'];
 type Page = 'growth'|'assistant'|'analytics'|'home'|'groups'|'plan'|'checks'|'settings'|'editor'|'create'|'vk';
 
 @Component({
-  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel, WritingDialog, Analytics, Assistant, Insights, Growth], templateUrl:'./main.html'
+  selector:'sf-root', imports:[FormsModule, DatePipe, NgTemplateOutlet, IconComponent, ChatPanel, WritingDialog, Analytics, Assistant, Insights, Growth, Research], templateUrl:'./main.html'
 })
 class Workspace {
   auth = signal(false);
@@ -235,6 +236,10 @@ class Workspace {
   theme(){
     this.dark.update(x=>!x);
     try{localStorage.setItem('sf-theme',this.dark()?'dark':'light')}catch{}
+  }
+  savedPlan(){
+    const id=this.plan()?.community.id;
+    if(id)void this.run(async()=>{await this.read(id);this.showPlan('all')});
   }
   develop(source:Source){
     this.source=source;this.focusTask='';this.go('growth');

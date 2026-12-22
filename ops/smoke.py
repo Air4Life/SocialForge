@@ -139,6 +139,9 @@ assert call(url + "/schedule", {"hours": 1})["nextCheck"]
 assert call(url + "/schedule", {"hours": 0})["nextCheck"] is None
 when = datetime.now(timezone.utc) + timedelta(hours=24)
 draft = {"body": "Hello", "plannedAt": when.isoformat()}
+assert call("vk/" + key + "/rivals") == []
+call("vk/" + key + "/rivals", dict(vkId=12345, action="add"), 400)
+assert call("generators/chatgpt/research/" + key) == []
 assert call(url + "/growth") == []
 call(url + "/growth", dict(reportId=other,kind="action",position=0,due="2099-01-01",metric="views",days=7), 400)
 call(url + "/posts", dict(draft, growthId=other), 409)

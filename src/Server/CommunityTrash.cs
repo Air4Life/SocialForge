@@ -42,6 +42,7 @@ public static class CommunityTrash
         c.VkBinding=null;
         c.VkError=null;
         if(c.Vk is {} snapshot)c.Vk=snapshot with {Managed=false,GroupKey=false};
+        await Rivals.Pause(db,id,ct);
         await db.Posts.Where(p=>p.CommunityId==id && p.Delivery=="queued")
             .ExecuteUpdateAsync(s=>s.SetProperty(p=>p.Delivery,"none"),ct);
         await db.SaveChangesAsync(ct);

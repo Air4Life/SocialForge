@@ -1,0 +1,109 @@
+<div class="actions">
+  @for(t of tabs;track t[0]){
+    <button class="chip" [class.active]="tab()===t[0]" [attr.aria-pressed]="tab()===t[0]" [disabled]="busy()" (click)="open(t[0])">{{t[1]}}</button>
+  }
+</div>
+@if(tab()==='tasks'){<ng-content/>}
+@else if(tab()==='rivals'){
+  <section class="panel inset">
+    <h2>Открытые сообщества ВК</h2>
+    <form class="pair" (ngSubmit)="search()">
+      <label>Поиск по теме<input name="query" maxlength="100" [(ngModel)]="query" placeholder="Например, путешествия"></label>
+      <button class="primary" [disabled]="busy()||query.trim().length<2">Найти в ВК</button>
+    </form>
+    @if(found();as list){
+      @for(g of list;track g.id){
+        <div class="line"><a [href]="'https://vk.com/club'+g.id" target="_blank" rel="noopener noreferrer">{{g.name}}</a>
+          <button class="text" [disabled]="busy()||watched(g.id)" (click)="change('add',g.id)">{{watched(g.id)?'В списке':'Наблюдать'}}</button></div>
+      } @empty {<small>Нет открытых групп по этому запросу.</small>}
+    }
+    <form class="pair" (ngSubmit)="change('add',vkId)">
+      <label>Числовой ID ВК<input name="vkId" type="number" min="1" [(ngModel)]="vkId"></label>
+      <button class="secondary" [disabled]="busy()||!vkId">Добавить по ID</button>
+    </form>
+    <small>Если ВК ограничил поиск, используйте ID. При добавлении загружаются до 20 записей стены и их счётчики. Автообновление выключено.</small>
+  </section>
+  <div class="line"><h2>Наблюдение · {{rivals().length}} / 10</h2>
+    <button class="text" [disabled]="busy()" (click)="open('rivals')">Обновить список</button></div>
+  @for(r of rivals();track r.vkId){
+    <section class="panel inset">
+      <div class="line">
+        <a [href]="'https://vk.com/club'+r.vkId" target="_blank" rel="noopener noreferrer"><b>{{r.name}} ↗</b></a>
+        <button class="trash-link" [disabled]="busy()" (click)="change('remove',r.vkId)">Убрать</button>
+      </div>
+      <strong>{{r.members??'—'}} подписчиков
+        @if(r.previousMembers!==null&&r.members!==null){ · {{r.members>r.previousMembers?'+':''}}{{r.members-r.previousMembers}} с {{r.previousAt|date:'dd.MM HH:mm'}}}
+      </strong>
+      <small>Данные на {{r.updated|date:'dd.MM.yyyy HH:mm'}} @if(r.next){ · следующая проверка {{r.next|date:'dd.MM HH:mm'}}}</small>
+      @if(r.error){<p role="alert">{{r.error}} Показаны предыдущие данные.</p>}
+      <div class="actions">
+        @for(option of [0,6,24];track option){
+          <button class="chip" [class.active]="r.hours===option" [disabled]="busy()||option===r.hours" (click)="change('schedule',r.vkId,option)">{{option?'Раз в '+option+' ч':'Вручную'}}</button>
+        }
+        <button class="secondary" [disabled]="busy()" (click)="change('refresh',r.vkId)">Обновить ВК</button>
+      </div>
+      <details>
+        <summary>Последние записи · {{r.posts.length}}</summary>
+        @for(p of r.posts;track p.id){
+          <article><a [href]="'https://vk.com/wall-'+r.vkId+'_'+p.id" target="_blank" rel="noopener noreferrer">{{p.date|date:'dd.MM.yy HH:mm'}} ↗</a>
+            <p>{{p.text||'Пост без текста'}}</p>
+            <small>Просмотры {{p.views??'—'}} · Лайки {{p.likes??'—'}} · Комментарии {{p.comments??'—'}} · Репосты {{p.shares??'—'}}</small></article>
+        }
+      </details>
+    </section>
+  }
+} @else {
+  <section class="panel inset">
+    <h2>{{tab()==='niches'?'Направления для проверки':'Контент-план с ChatGPT'}}</h2>
+    <label>Тема, аудитория и пожелания<textarea rows="3" maxlength="700" [(ngModel)]="brief" [disabled]="busy()" placeholder="Укажите направление, даже если группа пока пустая"></textarea></label>
+    @if(tab()==='calendar'){
+      <div class="dates">
+        <label>Первый день<input type="date" [min]="today" [(ngModel)]="start" [disabled]="busy()"></label>
+        <label>Время устройства<input type="time" [(ngModel)]="hour" [disabled]="busy()"></label>
+        <label>Дней<select [(ngModel)]="count" [disabled]="busy()">@for(n of [1,2,3,4,5,6,7];track n){<option [ngValue]="n">{{n}}</option>}</select></label>
+      </div>
+      <small>По одному текстовому посту в день. Перед сохранением можно изменить время и текст.</small>
+    }
+    <label class="check"><input type="checkbox" [(ngModel)]="includeMemory" [disabled]="busy()">Передать память и контекст темы «{{tab()==='niches'?'Развитие':'Контент'}}»</label>
+    <label class="check"><input type="checkbox" [(ngModel)]="includeRivals" [disabled]="busy()||!rivals().length">Передать данные конкурентов · {{rivals().length}}</label>
+    @if(includeRivals){<small>До трёх фрагментов по 240 символов с наибольшим числом просмотров на группу, счётчики и динамика подписчиков. Группы с ошибкой пропускаются.</small>}
+    <small>В OpenAI также уйдут задание, цель, профиль, показатели стены, даты очереди и разрешённые в настройках фрагменты стены. Запрос расходует лимит ChatGPT и сохраняется в истории этого раздела.</small>
+    @if(models().length){
+      <div class="pair">
+        <label>Модель<select [(ngModel)]="model" [disabled]="busy()">@for(m of models();track m.slug){<option [value]="m.slug">{{m.name}}</option>}</select></label>
+        <button class="primary" [disabled]="busy()||!brief.trim()||!model||(tab()==='calendar'&&(!start||start<today||!hour))" (click)="generate()">{{tab()==='calendar'?'Сформировать план':'Предложить ниши'}}</button>
+      </div>
+    } @else if(!busy()&&!error()){<small>Для генерации подключите ChatGPT в настройках.</small>}
+  </section>
+  @if(result();as r){
+    <section class="panel inset">
+      <h2>{{r.kind==='calendar'?'Предпросмотр':'Гипотезы для проверки'}}</h2>
+      <small>{{r.created|date:'dd.MM.yy HH:mm'}} · {{r.model}} · {{r.brief}}</small>
+      @for(n of r.niches;track $index){
+        <article><strong>{{n.topic}}</strong><small>{{n.audience}}</small>
+          <p>{{n.evidence}}</p><p>{{n.test}}</p>
+          <button class="secondary" [disabled]="busy()" (click)="choose(n)">Составить план по нише</button></article>
+      }
+      @for(p of drafts;track $index){
+        <article>
+          <label class="check"><input type="checkbox" [(ngModel)]="p.keep" [disabled]="busy()||!!r.importedAt">{{p.topic}}</label>
+          <input type="datetime-local" aria-label="Время поста" [(ngModel)]="p.when" [disabled]="busy()||!p.keep||!!r.importedAt">
+          <textarea rows="5" maxlength="5000" aria-label="Текст поста" [(ngModel)]="p.body" [disabled]="busy()||!p.keep||!!r.importedAt"></textarea>
+        </article>
+      }
+      @if(r.kind==='calendar'){
+        @if(r.importedAt){<small>Черновики сохранены. Здесь показана исходная генерация.</small>}
+        @else {<button class="primary" [disabled]="busy()" (click)="save()">Сохранить выбранные черновики</button>}
+      }
+    </section>
+  }
+  <details class="panel inset">
+    <summary>История · последние 15 запросов</summary>
+    @for(item of history();track item.id){
+      <button class="text" [disabled]="busy()" (click)="archive(item)">{{item.created|date:'dd.MM HH:mm'}} · {{item.kind==='calendar'?'План':'Ниши'}} · {{item.brief}}</button>
+    }
+    @if(history().length){<button class="trash-link" [disabled]="busy()" (click)="clear()">Очистить всю историю ниш и планов</button>}
+  </details>
+}
+@if(busy()){<small role="status">Загрузка…</small>}
+@if(error()){<p role="alert">{{error()}}</p>}

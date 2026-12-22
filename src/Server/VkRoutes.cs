@@ -15,6 +15,7 @@ public static class VkRoutes
             catch (DbUpdateException) { return Results.Conflict(new {message="Конфликт записи. Обновите данные."}); }
             finally { auth.Gate.Release(); }
         });
+        Rivals.Map(vk);
         vk.MapGet("/status",(VkAuth auth, Store db, CancellationToken ct)=>auth.Status(db,ct));
         vk.MapPost("/start",(VkAuth auth, HttpContext ctx)=>
             Results.Ok(new { url=auth.Begin(ctx.User.FindFirst("sid")?.Value ?? "") }));

@@ -8,6 +8,7 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
     public DbSet<Community> Communities => Set<Community>();
     public DbSet<AssistantTurn> AssistantTurns => Set<AssistantTurn>();
     public DbSet<Learning> Learnings => Set<Learning>();
+    public DbSet<Rival> Rivals => Set<Rival>();
     public DbSet<GrowthTask> GrowthTasks => Set<GrowthTask>();
     public DbSet<Insight> Insights => Set<Insight>();
     public DbSet<VkDailyReport> VkReports => Set<VkDailyReport>();
@@ -36,6 +37,9 @@ public sealed class Store(DbContextOptions<Store> options) : DbContext(options)
         b.Entity<AssistantTurn>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<Learning>().HasOne<Community>().WithMany().HasForeignKey(x=>x.CommunityId);
         b.Entity<Learning>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
+        b.Entity<Rival>().HasKey(x=>new {x.CommunityId,x.VkId});
+        b.Entity<Rival>().HasOne<Community>().WithMany().HasForeignKey(x=>x.CommunityId);
+        b.Entity<Rival>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId && c.VkId!=x.VkId));
         b.Entity<GrowthTask>().HasQueryFilter(x=>Communities.Any(c=>c.Id==x.CommunityId));
         b.Entity<GrowthTask>().HasOne<Community>().WithMany().HasForeignKey(x=>x.CommunityId);
         b.Entity<GrowthTask>().HasOne<Insight>().WithMany().HasForeignKey(x=>x.ReportId);

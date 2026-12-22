@@ -141,6 +141,7 @@ public static class GeneratorRoutes
             }
         });
         var chat = routes.MapGroup("/chatgpt");
+        Research.Map(chat);
         Insights.Map(chat);
         Assistant.Map(chat);
         chat.MapGet("/status", (ChatGptSession session, CancellationToken ct) => session.Status(ct));

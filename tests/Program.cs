@@ -36,6 +36,7 @@ await db.Database.ExecuteSqlRawAsync("""
     ALTER TABLE "Communities" DROP COLUMN "RemovedAt", DROP COLUMN "PurgeAt", DROP COLUMN "TrashId";
     ALTER TABLE "Posts" DROP COLUMN "GrowthId";
     DROP TABLE "GrowthTasks";
+    DROP TABLE "Rivals";
     DROP TABLE "Learnings";
     DROP TABLE "AssistantTurns";
     ALTER TABLE "Communities" DROP COLUMN "AssistantMemory";
@@ -57,6 +58,8 @@ await GroupKnowledge.Upgrade(db);
 await GroupKnowledge.Upgrade(db);
 await Growth.Upgrade(db);
 await Growth.Upgrade(db);
+await Rivals.Upgrade(db);
+await Rivals.Upgrade(db);
 await PartnerTests.Run(db);
 await WritingTests.Run(db);
 c = await db.Communities.SingleAsync();
@@ -84,6 +87,21 @@ var before = (await db.VkGrants.SingleAsync()).Encrypted;
 Require(JsonSerializer.SerializeToElement(await auth.Status(db,ct)).GetProperty("appId").GetString()=="123");
 Require(!before.Contains("test-token") && !JsonSerializer.Serialize(await auth.Status(db,ct)).Contains("test-token"));
 Require((await service.List(ct)).Single().Id==12345);
+var accessForSearch=await auth.Access(db,client,ct);
+Require((await client.Search(accessForSearch,"example",ct)).Single().Id==777);
+await Reject(()=>client.Profile(accessForSearch,778,ct,true));
+var rival=new Rival {CommunityId=c.Id,VkId=777,Hours=6,Next=DateTime.UtcNow.AddMinutes(-1)};
+await Rivals.Refresh(db,auth,client,rival,ct);
+db.Rivals.Add(rival);
+await db.SaveChangesAsync();
+await Rivals.Tick(db,auth,client,ct);
+Require(rival.Members==50 && rival.PreviousMembers==50 && rival.Posts.Single().Text=="example" &&
+    rival.Next>DateTime.UtcNow && handler.Sent==0);
+await Rivals.Pause(db,c.Id,ct);
+Require((await db.Rivals.AsNoTracking().SingleAsync()).Next==null);
+db.Rivals.Remove(rival);
+await db.SaveChangesAsync();
+Console.WriteLine("PASS: public competitor search, closed group rejection, refresh and pause");
 Require(handler.Refreshes==1 && before!=(await db.VkGrants.SingleAsync()).Encrypted);
 await Reject(()=>service.Link(new(888,c.Id,true),ct));
 Require(await service.Link(new(12345,c.Id,true),ct)==c.Id);
@@ -388,6 +406,12 @@ sealed class FakeVk : HttpMessageHandler
         var group=new { id=12345,name="Group",photo_100="https://sun.userapi.com/avatar",members_count=500,description="Home" };
         switch (uri.AbsolutePath)
         {
+            case "/method/groups.search" when form["q"]=="example":
+                return Ok(new {response=new {items=new[]{new {id=777,name="Example",is_closed=0},new {id=778,name="Closed",is_closed=1}}}});
+            case "/method/groups.getById" when form["group_ids"]=="777" || form["group_ids"]=="778":
+                return Ok(new {response=new {groups=new[]{new {id=777,name="Example",is_closed=0,members_count=50},new {id=778,name="Closed",is_closed=1,members_count=10}}}});
+            case "/method/wall.get" when form["owner_id"]=="-777":
+                return Ok(new {response=new {items=new[]{new {owner_id=-777,id=2,text="example",date=1700000000}}}});
             case "/method/groups.get" when form["filter"]=="editor":return Ok(new { response=new {count=1,items=new[]{group}}});
             case "/method/groups.getById":return Ok(new {response=new {groups=new[]{group}}});
             case "/method/wall.get":return Ok(new {response=new {items=new[]{new {owner_id=-12345,id=1,date=1700000000,likes=new {count=3}}}}});
